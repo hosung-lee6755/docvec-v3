@@ -85,14 +85,14 @@ def test_lookup_failure_falls_back_to_child_text(monkeypatch):
 
 
 def test_build_context_prefers_context_text():
-    from app.pipeline.tasks.chat import _build_context
+    from app.pipeline.tasks.chat import EXCERPTS_CLOSE, EXCERPTS_OPEN, _build_context
 
     ctx = _build_context([
         {"filename": "a.pdf", "page_number": 3, "text": "hit", "context_text": "before\nhit"},
         {"filename": "b.pdf", "text": "plain"},
     ])
 
-    assert ctx == "[1] a.pdf (3쪽): before\nhit\n\n[2] b.pdf: plain"
+    assert ctx == f"{EXCERPTS_OPEN}\n[1] a.pdf (3쪽): before\nhit\n\n[2] b.pdf: plain\n{EXCERPTS_CLOSE}"
 
 
 def test_with_parent_context_respects_collection_setting(monkeypatch):

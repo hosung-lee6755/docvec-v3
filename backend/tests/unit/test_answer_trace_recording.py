@@ -76,7 +76,7 @@ def test_done_answer_records_who_access_model_and_sources(chat_env, world):
     assert (trace.intent, trace.grounding, trace.broadened) == ("chunk_search", "passed", False)
     assert (trace.cache_hit, trace.model_key, trace.provider) == (False, "qwen2.5-3b", "local")
     assert trace.system_prompt_source == "default"
-    assert trace.system_prompt_sha256 == _sha(chat._SYSTEM_PROMPT)
+    assert trace.system_prompt_sha256 == _sha(chat.with_excerpt_guard(chat._SYSTEM_PROMPT))
     assert trace.latency_ms is not None and trace.latency_ms >= 0
 
     sources = _sources(db, trace)
@@ -170,7 +170,7 @@ def test_project_prompt_source_is_recorded(chat_env, world):
     db = world.factory()
     trace = _trace_for(db, msg.id)
     assert trace.system_prompt_source == "project"
-    assert trace.system_prompt_sha256 == _sha("PROJECT PROMPT")
+    assert trace.system_prompt_sha256 == _sha(chat.with_excerpt_guard("PROJECT PROMPT"))
     assert trace.scope_project_id == world.project.id
     db.close()
 
