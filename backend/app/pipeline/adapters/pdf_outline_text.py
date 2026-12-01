@@ -20,27 +20,43 @@ _MAX_IMAGE_SHARE = 0.3
 _MIN_DRAWINGS = 100
 
 
-def _is_outline_page(page) -> bool:
-    import fitz
+def _covered_area(boxes, width: float, height: float) -> float:
+    covered = 0.0
+    for x0, y0, x1, y1 in boxes:
+        w, h = min(x1, width) - max(x0, 0.0), min(y1, height) - max(y0, 0.0)
+        if w > 0 and h > 0:
+            covered += w * h
+    return covered
 
-    if len("".join(page.get_text().split())) >= _MAX_NATIVE_CHARS:
+
+def _is_outline_page(page) -> bool:
+    """PDFium 쪽(pdf_backend). 호출하는 쪽이 잠금을 잡는다."""
+    from app.pipeline.adapters import pdf_backend
+
+    if len("".join(pdf_backend.page_text(page).split())) >= _MAX_NATIVE_CHARS:
         return False
-    area = page.rect.width * page.rect.height
+    width, height = pdf_backend.pdf_chars.page_size(page)
+    area = width * height
     if area <= 0:
         return False
-    covered = sum(abs(fitz.Rect(info["bbox"]) & page.rect) for info in page.get_image_info())
-    if covered / area > _MAX_IMAGE_SHARE:
+    if _covered_area(pdf_backend.image_boxes(page), width, height) / area > _MAX_IMAGE_SHARE:
         return False
-    return len(page.get_drawings()) >= _MIN_DRAWINGS
+    return len(pdf_backend.drawing_boxes(page)) >= _MIN_DRAWINGS
 
 
 def _scan(path: Path) -> tuple[list[int], int]:
     """(윤곽선 쪽 번호 목록, 전체 쪽 수). 열지 못하면 ([], 0)."""
     try:
-        import fitz
+        from app.pipeline.adapters.pdf_backend import PdfFile
 
-        with fitz.open(str(path)) as pdf:
-            return [page.number + 1 for page in pdf if _is_outline_page(page)], len(pdf)
+        pages: list[int] = []
+        with PdfFile(path) as pdf:
+            total = pdf.page_count()
+            for page_no in range(1, total + 1):
+                with pdf.page(page_no) as page:
+                    if _is_outline_page(page):
+                        pages.append(page_no)
+        return pages, total
     except Exception:  # noqa: BLE001 - 엔진 고르기의 보조 신호다. 못 읽으면 윤곽선 쪽이 없다고 본다
         logger.debug("윤곽선 쪽을 세지 못했다: %s", path.name, exc_info=True)
         return [], 0

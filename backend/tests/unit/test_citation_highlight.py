@@ -1,10 +1,14 @@
 """인용 위치 표시(전체 점검 1-7): 표시할 쪽과 영역을 정하고 그 쪽을 그린다."""
+import io
+import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 
-import fitz
 import pytest
+from PIL import Image
 
 from app.services import citation_highlight as ch
+from tests.unit.pdf_factory import Page, Text, build_pdf
 
 
 def _chunk(**kwargs):
@@ -13,23 +17,15 @@ def _chunk(**kwargs):
 
 
 def _pdf(lines_by_page):
-    doc = fitz.open()
-    for lines in lines_by_page:
-        page = doc.new_page(width=400, height=300)
-        for i, line in enumerate(lines):
-            page.insert_text((40, 60 + i * 30), line, fontsize=12)
-    data = doc.tobytes()
-    doc.close()
-    return data
+    pages = [Page(400, 300, tuple(Text(40, 60 + i * 30, line, 12) for i, line in enumerate(lines)))
+             for lines in lines_by_page]
+    with tempfile.TemporaryDirectory() as folder:
+        return build_pdf(Path(folder) / "pages.pdf", pages).read_bytes()
 
 
 def _yellow_pixels(png: bytes) -> int:
-    pix = fitz.Pixmap(png)
-    samples, n = pix.samples, pix.n
-    return sum(
-        1 for i in range(0, len(samples), n * 7)
-        if samples[i] > 200 and samples[i + 1] > 180 and samples[i + 2] < 215 and samples[i] - samples[i + 2] > 30
-    )
+    pixels = list(Image.open(io.BytesIO(png)).convert("RGB").getdata())
+    return sum(1 for r, g, b in pixels[::7] if r > 200 and g > 180 and b < 215 and r - b > 30)
 
 
 def test_snippets_skip_table_rows_and_short_lines_and_are_capped():

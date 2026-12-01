@@ -186,24 +186,32 @@ def _lineage_run_ids(db, run_id) -> list:
     return ids
 
 
-def _load_pdf_page_texts(doc) -> list[tuple[str, str]]:
-    """원본 PDF 를 MinIO 에서 내려받아 페이지별 텍스트 레이어를 (저장 순서, 위치 정렬) 두 읽기 순서로 돌려준다.
-    재현율은 쪽마다 본문과 더 잘 맞는 순서로 잰다(compute_source_recall)."""
-    import fitz  # pymupdf
+def _pdf_page_texts(data: bytes) -> list[tuple[str, str, str]]:
+    """쪽마다 (저장 순서, 위치 정렬, 텍스트 객체 단위) 세 읽기 순서의 글. 객체 단위 읽기는 PDFium 텍스트 페이지가
+    같은 높이의 다른 글상자 글을 한 줄로 합쳐 도식·표 칸 글이 이어 붙는 쪽을 위한 것이다(산업단지 완료보고 슬라이드,
+    PyMuPDF 대조에서 재현율이 1%p 낮던 원인, 2026-11-30)."""
+    from app.pipeline.adapters.pdf_backend import PdfFile, object_text, page_texts
 
+    texts: list[tuple[str, str, str]] = []
+    with PdfFile(data) as pdf:
+        for page_no in range(1, pdf.page_count() + 1):
+            with pdf.page(page_no) as page:
+                texts.append((*page_texts(page), object_text(page)))
+    return texts
+
+
+def _load_pdf_page_texts(doc) -> list[tuple[str, str, str]]:
+    """원본 PDF 를 MinIO 에서 내려받아 페이지별 텍스트 레이어를 세 읽기 순서(_pdf_page_texts)로 돌려준다.
+    재현율은 쪽마다 본문과 더 잘 맞는 순서로 잰다(compute_source_recall)."""
     from app.core.config import settings
     from app.services.storage import storage_service
 
-    raw = storage_service.download_file(settings.minio_bucket_originals, doc.minio_key)
-    with fitz.open(stream=raw, filetype="pdf") as pdf:
-        return [(page.get_text(), page.get_text(sort=True)) for page in pdf]
+    return _pdf_page_texts(storage_service.download_file(settings.minio_bucket_originals, doc.minio_key))
 
 
-def _load_preview_page_texts(doc) -> list[tuple[str, str]] | None:
+def _load_preview_page_texts(doc) -> list[tuple[str, str, str]] | None:
     """PDF 가 아닌 원본(HWP, HWPX, DOCX, PPTX, XLSX, HTML)을 그대로 그린 미리보기 PDF 의 쪽별 글. 원본을 직접 열지
     못해 재구성한 미리보기면 None 이다(우리가 읽은 글로 다시 만든 것이라 원본 대조가 되지 않는다)."""
-    import fitz  # pymupdf
-
     from app.services.preview_service import cached_preview_pdf, preview_is_faithful, preview_url_for
 
     document_id = str(doc.id)
@@ -214,8 +222,7 @@ def _load_preview_page_texts(doc) -> list[tuple[str, str]] | None:
     data = cached_preview_pdf(document_id)
     if data is None:
         return None
-    with fitz.open(stream=data, filetype="pdf") as pdf:
-        return [(page.get_text(), page.get_text(sort=True)) for page in pdf]
+    return _pdf_page_texts(data)
 
 
 def _measure_source_recall(doc) -> tuple[SourceRecall | None, str]:
@@ -333,7 +340,9 @@ class QualityCheckBlock(BaseBlock):
         #         (Pub120 목차 일치율 30%가 57%로, 2026-11-23).
         # 1.11.0: PDF가 아닌 형식도 원본을 그대로 그린 미리보기 PDF의 글과 대조해 원문 재현율을 잰다
         #         (예전에는 PDF만 재서 DOCX, HWP, PPTX, XLSX, HTML은 원본과 한 번도 대조되지 않았다, 2026-11-23).
-        return "1.11.0"
+        # 1.12.0: 원본·미리보기 PDF 글을 pypdfium2(PDFium)로 읽고, 재현율 읽기 순서에 텍스트 객체 단위 읽기를 더한다
+        #         (두 겹 글자층 문서에서 글이 두 번 세지던 문제도 함께 사라짐, 2026-11-30).
+        return "1.12.0"
 
     @property
     def category(self) -> str:

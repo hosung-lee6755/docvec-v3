@@ -60,40 +60,70 @@ def build_target(chunk, node_element_ids: list[str], elements: list | None) -> H
     )
 
 
-def _to_rect(fitz, box: tuple[float, float, float, float], page_height: float):
-    """Docling 상자(left, top, right, bottom)를 fitz 좌표로. 원점이 왼쪽 아래면 top이 bottom보다 크다."""
-    left, top, right, bottom = box
-    if top > bottom:
-        top, bottom = page_height - top, page_height - bottom
-    return fitz.Rect(min(left, right), min(top, bottom), max(left, right), max(top, bottom))
+Box = tuple[float, float, float, float]
 
 
-def _search(page, snippets: tuple[str, ...]) -> list:
-    return [rect for snippet in snippets for rect in page.search_for(snippet)]
+def _search(page, snippets: tuple[str, ...]) -> list[Box]:
+    from app.pipeline.adapters.pdf_backend import search
+
+    return [box for snippet in snippets for box in search(page, snippet)]
+
+
+def _visible(boxes: list[Box], width: float, height: float) -> list[Box]:
+    """넓이가 있고 쪽과 겹치는 상자만."""
+    return [b for b in boxes if b[2] > b[0] and b[3] > b[1] and b[0] < width and b[2] > 0 and b[1] < height and b[3] > 0]
+
+
+def _locate(pdf, page_number: int, target: HighlightTarget) -> tuple[int, list[Box]]:
+    """(그릴 쪽, 위쪽 원점 상자들). Docling 상자가 없으면 글자 층에서 찾고, 그 쪽에 없으면 다른 쪽을 훑는다."""
+    from app.pipeline.adapters.pdf_backend import pdf_chars, top_left_box
+
+    with pdf.page(page_number) as page:
+        height = pdf_chars.page_size(page)[1]
+        boxes = [top_left_box(box, height) for box in target.boxes] or _search(page, target.snippets)
+    if boxes or not target.snippets:
+        return page_number, boxes
+    # DOCX와 HWP는 쪽 번호가 미리보기 PDF의 쪽과 어긋날 수 있다. 다른 쪽에서 가장 많이 맞는 쪽(같으면 앞쪽)을 고른다
+    best_page, best = page_number, []
+    for other in range(1, min(pdf.page_count(), _MAX_SCAN_PAGES) + 1):
+        with pdf.page(other) as page:
+            found = _search(page, target.snippets)
+        if len(found) > len(best):
+            best_page, best = other, found
+    return best_page, best
+
+
+def _draw(image, boxes: list[Box], scale: float):
+    from PIL import Image, ImageDraw
+
+    overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    fill = (*(round(v * 255) for v in _FILL), round(_FILL_OPACITY * 255))
+    stroke = tuple(round(v * 255) for v in _STROKE)
+    pixels = [tuple(round(v * scale) for v in box) for box in boxes]
+    shade = ImageDraw.Draw(overlay)
+    for box in pixels:
+        shade.rectangle(box, fill=fill)
+    out = Image.alpha_composite(image.convert("RGBA"), overlay)
+    outline = ImageDraw.Draw(out)
+    for box in pixels:
+        outline.rectangle(box, outline=stroke, width=max(1, round(scale)))
+    return out.convert("RGB")
 
 
 def render_highlight(pdf_bytes: bytes, target: HighlightTarget) -> tuple[bytes, int, int]:
     """(PNG, 실제로 그린 쪽 번호, 표시한 영역 수). 쪽 번호가 범위를 벗어나면 가까운 쪽으로 맞춘다."""
-    import fitz
+    import io
 
-    with fitz.open(stream=pdf_bytes, filetype="pdf") as pdf:
-        if pdf.page_count == 0:
+    from app.pipeline.adapters.pdf_backend import PdfFile, pdf_chars, render
+
+    with PdfFile(pdf_bytes) as pdf:
+        count = pdf.page_count()
+        if count == 0:
             raise ValueError("빈 PDF입니다")
-        page_number = max(1, min(target.page_number, pdf.page_count))
-        page = pdf[page_number - 1]
-        rects = [_to_rect(fitz, box, page.rect.height) for box in target.boxes]
-        if not rects:
-            rects = _search(page, target.snippets)
-        if not rects and target.snippets:
-            # DOCX와 HWP는 쪽 번호가 미리보기 PDF의 쪽과 어긋날 수 있다. 다른 쪽에서 가장 많이 맞는 쪽을 고른다
-            best = max(
-                ((_search(other, target.snippets), other) for other in pdf.pages(0, min(pdf.page_count, _MAX_SCAN_PAGES))),
-                key=lambda found: len(found[0]),
-            )
-            if best[0]:
-                rects, page = best
-                page_number = page.number + 1
-        rects = [r for r in rects if not r.is_empty and r.intersects(page.rect)]
-        for rect in rects:
-            page.draw_rect(rect, color=_STROKE, fill=_FILL, fill_opacity=_FILL_OPACITY, width=1.0)
-        return page.get_pixmap(dpi=RENDER_DPI).tobytes("png"), page_number, len(rects)
+        page_number, boxes = _locate(pdf, max(1, min(target.page_number, count)), target)
+        with pdf.page(page_number) as page:
+            boxes = _visible(boxes, *pdf_chars.page_size(page))
+            image = render(page, RENDER_DPI)
+    out = io.BytesIO()
+    _draw(image, boxes, RENDER_DPI / 72).save(out, format="PNG")
+    return out.getvalue(), page_number, len(boxes)

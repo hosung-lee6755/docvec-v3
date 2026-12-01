@@ -12,24 +12,18 @@ logger = logging.getLogger(__name__)
 HEADING_ELEMENT_TYPES = frozenset({"title", "section_header", "section-header"})
 
 
-def _top_left_clip(page, bbox):
-    import fitz
-
-    left, first_y, right, second_y = bbox
-    if first_y > second_y:  # Docling 의 왼쪽 아래 원점 좌표
-        first_y, second_y = page.rect.height - first_y, page.rect.height - second_y
-    return fitz.Rect(min(left, right) - 1, first_y - 1, max(left, right) + 1, second_y + 1)
+# 영역 테두리에 걸친 글자를 놓치지 않을 여유(pt)
+_CLIP_PAD = 1.0
 
 
 def dominant_span_size(page, bbox) -> float | None:
-    """bbox 안 글자들이 가장 많이 쓴 글자 크기(소수 첫째 자리)."""
-    counts: Counter = Counter()
-    for block in page.get_text("dict", clip=_top_left_clip(page, bbox))["blocks"]:
-        for line in block.get("lines", []):
-            for span in line["spans"]:
-                chars = len(span["text"].strip())
-                if chars:
-                    counts[round(span["size"], 1)] += chars
+    """bbox(Docling 좌표, 어느 원점이든) 안 글자들이 가장 많이 쓴 글자 크기(소수 첫째 자리).
+    PDFium 쪽(pdf_backend)이며 호출하는 쪽이 잠금을 잡는다."""
+    from app.pipeline.adapters import pdf_backend
+
+    x0, top, x1, bottom = pdf_backend.top_left_box(tuple(bbox), pdf_backend.pdf_chars.page_size(page)[1])
+    clip = (x0 - _CLIP_PAD, top - _CLIP_PAD, x1 + _CLIP_PAD, bottom + _CLIP_PAD)
+    counts = Counter(round(c["size"], 1) for c in pdf_backend.chars_in(page, clip) if c["text"].strip())
     return counts.most_common(1)[0][0] if counts else None
 
 
@@ -42,15 +36,15 @@ def heading_font_sizes(pdf_bytes: bytes, elements: list[dict]) -> dict[str, floa
     if not targets or not pdf_bytes:
         return {}
     try:
-        import fitz
+        from app.pipeline.adapters.pdf_backend import PdfFile
 
         sizes: dict[str, float] = {}
-        with fitz.open(stream=pdf_bytes, filetype="pdf") as pdf:
+        with PdfFile(pdf_bytes) as pdf:
             for el in targets:
-                if 1 <= el["page"] <= len(pdf):
-                    size = dominant_span_size(pdf[el["page"] - 1], el["bbox"])
-                    if size:
-                        sizes[el["id"]] = size
+                with pdf.page(el["page"]) as page:
+                    size = dominant_span_size(page, el["bbox"]) if page is not None else None
+                if size:
+                    sizes[el["id"]] = size
         return sizes
     except Exception:
         logger.warning("heading font sizes: failed to read the original PDF", exc_info=True)

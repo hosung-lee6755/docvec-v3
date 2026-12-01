@@ -441,7 +441,7 @@ def test_block_metadata(block, btype, schema):
 
 
 def test_text_extract_block_version():
-    assert eb.TextExtractBlock().block_version == "1.62.0"
+    assert eb.TextExtractBlock().block_version == "1.63.0"
 
 
 def test_config_defaults_and_validation():
@@ -546,12 +546,9 @@ def test_text_extract_passes_the_original_filename_to_the_adapter():
 
 
 def test_pdf_native_text_reads_the_text_layer_and_skips_other_files(tmp_path):
-    import fitz
+    from tests.unit.pdf_factory import text_pdf
 
-    pdf = fitz.open()
-    pdf.new_page().insert_text((72, 72), "Night bus routes")
-    path = tmp_path / "a.pdf"
-    pdf.save(path)
+    path = text_pdf(tmp_path / "a.pdf", [(72, 72, "Night bus routes")], 11, 612, 792)
     other = tmp_path / "a.docx"
     other.write_bytes(b"x")
 

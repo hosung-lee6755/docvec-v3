@@ -1,22 +1,23 @@
 from pathlib import Path
 
-import fitz
 import pytest
 import pytesseract as real_pytesseract
 
 from app.pipeline.adapters.pdf_adapter import PDFAdapter, _looks_like_list_markers_not_table
+from tests.unit.pdf_factory import HANGUL_FONT, Line, Page, Picture, Rect, Text, build_pdf
+
+
+def _a4(*items, title: str | None = None, path: Path) -> Path:
+    return build_pdf(path, [Page(595, 842, tuple(items))], title=title)
+
+
+def _filler(top: float, count: int, text: str = "Filler paragraph line to keep text density high enough.") -> list:
+    return [Text(72, top + i * 14, text, 11) for i in range(count)]
 
 
 def _make_pdf_with_text_and_image(tmp_path: Path) -> Path:
-    doc = fitz.open()
-    page = doc.new_page(width=595, height=842)
-    page.insert_text((72, 100), "Hello World bbox regression check", fontsize=12)
-    pix = fitz.Pixmap(fitz.csRGB, (0, 0, 100, 50))
-    pix.set_rect(pix.irect, (255, 0, 0))
-    page.insert_image(fitz.Rect(50, 300, 150, 350), pixmap=pix)
-    path = tmp_path / "sample.pdf"
-    doc.save(str(path))
-    return path
+    return _a4(Text(72, 100, "Hello World bbox regression check", 12), Picture(50, 300, 150, 350, (255, 0, 0)),
+               path=tmp_path / "sample.pdf")
 
 
 def test_native_text_block_gets_real_bbox_not_none_or_zeroed(tmp_path):
@@ -43,28 +44,16 @@ def test_image_region_gets_real_placement_bbox_not_dummy_zero(tmp_path):
 
 
 def test_image_region_bbox_matches_actual_placement_rect(tmp_path):
-    doc = fitz.open()
-    page = doc.new_page(width=595, height=842)
-    pix = fitz.Pixmap(fitz.csRGB, (0, 0, 40, 40))
-    pix.set_rect(pix.irect, (0, 255, 0))
-    placement = fitz.Rect(200, 400, 260, 470)
-    page.insert_image(placement, pixmap=pix)
-    path = tmp_path / "image_only.pdf"
-    doc.save(str(path))
+    placement = (200, 400, 260, 470)
+    path = _a4(Picture(*placement, (0, 255, 0)), path=tmp_path / "image_only.pdf")
 
     result = PDFAdapter().extract(path, {})
 
-    assert result.pages[0].image_regions[0].bbox == pytest.approx(
-        (placement.x0, placement.y0, placement.x1, placement.y1)
-    )
+    assert result.pages[0].image_regions[0].bbox == pytest.approx(placement)
 
 
 def test_page_with_no_images_returns_no_image_regions(tmp_path):
-    doc = fitz.open()
-    page = doc.new_page(width=595, height=842)
-    page.insert_text((72, 100), "Text only page, no images here")
-    path = tmp_path / "text_only.pdf"
-    doc.save(str(path))
+    path = _a4(Text(72, 100, "Text only page, no images here"), path=tmp_path / "text_only.pdf")
 
     result = PDFAdapter().extract(path, {})
 
@@ -72,21 +61,13 @@ def test_page_with_no_images_returns_no_image_regions(tmp_path):
 
 
 def test_line_layout_captures_font_size_and_bold_per_line(tmp_path):
-    doc = fitz.open()
-    page = doc.new_page(width=595, height=842)
-    page.insert_text((72, 80), "Document Title", fontsize=20, fontname="hebo")
-    page.insert_text((72, 120), "Regular body text line.", fontsize=11, fontname="helv")
     # Enough filler text to keep native_text_coverage above the OCR trigger
     # threshold (0.3) — otherwise this near-empty page falls through to the
     # OCR branch, which has no char-level font data at all.
-    for i in range(20):
-        page.insert_text(
-            (72, 150 + i * 14),
-            "Filler paragraph line to keep text density high enough.",
-            fontsize=11, fontname="helv",
-        )
-    path = tmp_path / "fonts.pdf"
-    doc.save(str(path))
+    path = _a4(
+        Text(72, 80, "Document Title", 20, "Helvetica-Bold"), Text(72, 120, "Regular body text line.", 11),
+        *_filler(150, 20), path=tmp_path / "fonts.pdf",
+    )
 
     result = PDFAdapter().extract(path, {})
 
@@ -103,43 +84,32 @@ def test_line_layout_is_empty_for_ocr_pages(tmp_path):
     # A page with no extractable text (blank) forces the OCR branch; OCR'd
     # pages have no char-level font data (pytesseract.image_to_string carries
     # none), so line_layout must stay empty rather than reporting bogus signals.
-    doc = fitz.open()
-    doc.new_page(width=595, height=842)
-    path = tmp_path / "blank.pdf"
-    doc.save(str(path))
+    path = _a4(path=tmp_path / "blank.pdf")
 
     result = PDFAdapter().extract(path, {})
 
     assert result.metadata["line_layout"] == []
 
 
+_GRID_ROWS = [
+    ("Header", "Value", "Status"),
+    ("RowOne", "111", "OK"),
+    ("RowTwo", "222", "OK"),
+    ("RowThree", "333", "FAIL"),
+]
+
+
+def _grid_items() -> list:
+    return [Text(x, 100 + i * 20, cell, 11)
+            for i, row in enumerate(_GRID_ROWS) for x, cell in zip((72, 220, 340), row)]
+
+
 def _make_pdf_with_borderless_column_grid(tmp_path):
-    doc = fitz.open()
-    page = doc.new_page(width=595, height=842)
-    rows = [
-        ("Header", "Value", "Status"),
-        ("RowOne", "111", "OK"),
-        ("RowTwo", "222", "OK"),
-        ("RowThree", "333", "FAIL"),
-    ]
-    for i, (c1, c2, c3) in enumerate(rows):
-        y = 100 + i * 20
-        page.insert_text((72, y), c1, fontsize=11)
-        page.insert_text((220, y), c2, fontsize=11)
-        page.insert_text((340, y), c3, fontsize=11)
     # Enough surrounding prose that excluding the table region still leaves
     # native_text_coverage above the OCR trigger threshold (0.3) — otherwise
     # the page falls through to the OCR branch, which re-reads the table
     # from the rendered image with no notion of the logical exclusion.
-    for i in range(20):
-        page.insert_text(
-            (72, 220 + i * 14),
-            "Filler paragraph line to keep text density high enough.",
-            fontsize=11,
-        )
-    path = tmp_path / "implicit_table.pdf"
-    doc.save(str(path))
-    return path
+    return _a4(*_grid_items(), *_filler(220, 20), path=tmp_path / "implicit_table.pdf")
 
 
 def test_implicit_table_detected_from_column_aligned_text_without_ruling_lines(tmp_path):
@@ -248,28 +218,11 @@ def test_table_marker_numbering_is_global_across_pages_not_reset_per_page(tmp_pa
     # parsing the "[표 N]" marker and treating N-1 as a list index (문서 파싱
     # 고도화 Phase 3) — that only works if N is assigned once across the whole
     # document. A per-page-reset counter would print "[표 1]" on every page.
-    doc = fitz.open()
-    for page_i in range(2):
-        page = doc.new_page(width=595, height=842)
-        rows = [
-            ("Header", "Value", "Status"),
-            ("RowOne", "111", "OK"),
-            ("RowTwo", "222", "OK"),
-            ("RowThree", "333", "FAIL"),
-        ]
-        for i, (c1, c2, c3) in enumerate(rows):
-            y = 100 + i * 20
-            page.insert_text((72, y), c1, fontsize=11)
-            page.insert_text((220, y), c2, fontsize=11)
-            page.insert_text((340, y), c3, fontsize=11)
-        for i in range(20):
-            page.insert_text(
-                (72, 220 + i * 14),
-                f"Filler paragraph line page {page_i} to keep text density high.",
-                fontsize=11,
-            )
-    path = tmp_path / "two_page_tables.pdf"
-    doc.save(str(path))
+    pages = [
+        Page(595, 842, tuple(_grid_items() + _filler(220, 20, f"Filler paragraph line page {i} to keep text density high.")))
+        for i in range(2)
+    ]
+    path = build_pdf(tmp_path / "two_page_tables.pdf", pages)
 
     result = PDFAdapter().extract(path, {})
 
@@ -290,12 +243,8 @@ def test_ocr_does_not_override_trusted_native_text_even_when_longer(tmp_path, mo
     # incident: Tesseract's Korean misread of a bulleted layout produced more
     # raw characters than the (correct, shorter) native text and silently
     # replaced it (문서 파싱 고도화 회고, 2026-07-23).
-    doc = fitz.open()
-    page = doc.new_page(width=595, height=842)
     native_text = "This is a short but completely valid paragraph of native PDF text."
-    page.insert_text((72, 100), native_text, fontsize=11)
-    path = tmp_path / "sparse_valid.pdf"
-    doc.save(str(path))
+    path = _a4(Text(72, 100, native_text, 11), path=tmp_path / "sparse_valid.pdf")
 
     garbled_tokens = ["가", "이", "드", "라", "인"] * 20  # far longer than native_text
 
@@ -321,25 +270,14 @@ def test_implicit_table_not_detected_for_numbered_bulleted_list(tmp_path):
     # misdetected as a borderless table's column boundary — this exact
     # pattern (marker + wrapped prose) cropped real paragraph text out of a
     # real 988-page document (문서 파싱 고도화 회고, 2026-07-23).
-    doc = fitz.open()
-    page = doc.new_page(width=595, height=842)
     items = [
         ("1.", "사용자 관점의 핵심 UI/UX 문제를 해결할 수 있는 실질적인 방안 제시"),
-        ("▪", "VOC, 국민평가, 사용성 및 접근성 진단 등 실제 사용자가 겪는 불편과 어려움을 분석"),
-        ("▪", "사용자 데이터 분석 결과를 기반으로 사용성 가이드라인을 제시"),
+        ("•", "VOC, 국민평가, 사용성 및 접근성 진단 등 실제 사용자가 겪는 불편과 어려움을 분석"),
+        ("•", "사용자 데이터 분석 결과를 기반으로 사용성 가이드라인을 제시"),
     ]
-    for i, (marker, body) in enumerate(items):
-        y = 100 + i * 20
-        page.insert_text((72, y), marker, fontsize=11)
-        page.insert_text((100, y), body, fontsize=11)
-    for i in range(20):
-        page.insert_text(
-            (72, 200 + i * 14),
-            "Filler paragraph line to keep text density high enough.",
-            fontsize=11,
-        )
-    path = tmp_path / "numbered_list.pdf"
-    doc.save(str(path))
+    texts = [Text(x, 100 + i * 20, part, 11, HANGUL_FONT)
+             for i, row in enumerate(items) for x, part in zip((72, 100), row)]
+    path = _a4(*texts, *_filler(200, 20), path=tmp_path / "numbered_list.pdf")
 
     result = PDFAdapter().extract(path, {})
 
@@ -381,16 +319,8 @@ def test_font_substituted_bullet_symbol_is_recognized_as_a_marker():
 
 
 def test_plain_prose_is_not_misdetected_as_implicit_table(tmp_path):
-    doc = fitz.open()
-    page = doc.new_page(width=595, height=842)
-    for i in range(5):
-        page.insert_text(
-            (72, 100 + i * 16),
-            "This is an ordinary sentence of flowing prose text.",
-            fontsize=11,
-        )
-    path = tmp_path / "prose.pdf"
-    doc.save(str(path))
+    prose = [Text(72, 100 + i * 16, "This is an ordinary sentence of flowing prose text.", 11) for i in range(5)]
+    path = _a4(*prose, path=tmp_path / "prose.pdf")
 
     result = PDFAdapter().extract(path, {})
 
@@ -403,30 +333,21 @@ def test_plain_prose_is_not_misdetected_as_implicit_table(tmp_path):
 # 칸 선이 없다. pdfplumber 는 그 글자를 어떤 셀에도 넣지 못하는데, 표 영역 전체를 본문에서 지워
 # 글자가 사라졌다.
 def _make_pdf_with_partially_ruled_table(tmp_path: Path) -> Path:
-    doc = fitz.open()
-    page = doc.new_page(width=595, height=842)
     top, bottom = 100, 300
     left, c1, c2, right = 50, 250, 350, 540
     # 머리글 행은 완전히 닫고, 본문은 가운데 열(c1~c2)만 칸 선을 그린다 — 첫 열과 셋째 열 본문에는
     # 바깥 세로선·가로선·아래 테두리가 없다(실제 공고문 표와 같은 모양).
-    page.draw_rect(fitz.Rect(left, top, right, top + 24), width=0.8)
-    page.draw_line((c1, top), (c1, bottom), width=0.8)
-    page.draw_line((c2, top), (c2, bottom), width=0.8)
-    for y in (top + 70, top + 116, top + 162, bottom):
-        page.draw_line((c1, y), (c2, y), width=0.8)
-    page.insert_text((left + 6, top + 16), "HeaderLeft", fontsize=10)
-    page.insert_text((c1 + 6, top + 16), "Limit", fontsize=10)
-    page.insert_text((c2 + 6, top + 16), "Target", fontsize=10)
-    page.insert_text((left + 6, top + 50), "LeftBodyAlpha zeta one", fontsize=10)
-    page.insert_text((left + 6, top + 96), "LeftBodyBeta zeta two", fontsize=10)
-    page.insert_text((c1 + 6, top + 50), "Max05", fontsize=10)
-    page.insert_text((c1 + 6, top + 96), "Max20", fontsize=10)
-    page.insert_text((c2 + 6, top + 50), "RightBodyGamma", fontsize=10)
-    for i in range(14):
-        page.insert_text((72, 340 + i * 14), f"Filler paragraph line {i} to keep the text density high.", fontsize=11)
-    path = tmp_path / "partial_table.pdf"
-    doc.save(str(path))
-    return path
+    rules = [Rect(left, top, right, top + 24, fill=None, stroke=0.8),
+             Line(c1, top, c1, bottom), Line(c2, top, c2, bottom)]
+    rules += [Line(c1, y, c2, y) for y in (top + 70, top + 116, top + 162, bottom)]
+    cells = [
+        (left + 6, top + 16, "HeaderLeft"), (c1 + 6, top + 16, "Limit"), (c2 + 6, top + 16, "Target"),
+        (left + 6, top + 50, "LeftBodyAlpha zeta one"), (left + 6, top + 96, "LeftBodyBeta zeta two"),
+        (c1 + 6, top + 50, "Max05"), (c1 + 6, top + 96, "Max20"), (c2 + 6, top + 50, "RightBodyGamma"),
+    ]
+    texts = [Text(x, y, cell, 10) for x, y, cell in cells]
+    filler = [Text(72, 340 + i * 14, f"Filler paragraph line {i} to keep the text density high.", 11) for i in range(14)]
+    return _a4(*rules, *texts, *filler, path=tmp_path / "partial_table.pdf")
 
 
 def _all_page_text(result) -> str:
@@ -453,13 +374,8 @@ def test_cell_text_is_not_duplicated_in_body_text_and_table_block(tmp_path):
 
 
 def test_extract_reports_embedded_title_property(tmp_path):
-    doc = fitz.open()
-    page = doc.new_page(width=595, height=842)
-    page.insert_text((72, 100), "Body text of the document", fontsize=12)
-    doc.set_metadata({"title": "AI Servor 기능 소개서"})
-    path = tmp_path / "titled.pdf"
-    doc.save(path)
-    doc.close()
+    path = _a4(Text(72, 100, "Body text of the document", 12), title="AI Servor 기능 소개서",
+               path=tmp_path / "titled.pdf")
 
     result = PDFAdapter().extract(path, {})
 
@@ -467,12 +383,7 @@ def test_extract_reports_embedded_title_property(tmp_path):
 
 
 def test_extract_embedded_title_is_none_when_absent(tmp_path):
-    doc = fitz.open()
-    page = doc.new_page(width=595, height=842)
-    page.insert_text((72, 100), "Body text of the document", fontsize=12)
-    path = tmp_path / "untitled.pdf"
-    doc.save(path)
-    doc.close()
+    path = _a4(Text(72, 100, "Body text of the document", 12), path=tmp_path / "untitled.pdf")
 
     result = PDFAdapter().extract(path, {})
 

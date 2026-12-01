@@ -3,8 +3,6 @@
 KR S-03010 선로전환기 PDF 에서 Docling 이 "첨 단간 : 텅레 일의 작 동을"처럼 낱말 중간을 띄웠고,
 Pub120bk 에서는 "V oluntary"처럼 영어 첫 글자를 떼었다. 사례집 PDF 처럼 원본 글자 층이 오히려
 낱말을 붙여 읽는 경우도 있어, 글자가 같을 때만 덜 깨진 쪽을 고른다."""
-import fitz
-
 from app.pipeline.adapters.native_spacing import (
     NativeRegionReader,
     choose_spacing,
@@ -12,6 +10,7 @@ from app.pipeline.adapters.native_spacing import (
     restore_marker,
     spacing_score,
 )
+from tests.unit.pdf_factory import Page, Text, build_pdf, text_pdf
 
 
 def test_broken_korean_spacing_scores_worse_than_natural_spacing():
@@ -133,26 +132,15 @@ def test_list_marker_is_written_as_the_original_glyph():
 
 
 def _pdf_with_text(tmp_path):
-    doc = fitz.open()
-    page = doc.new_page(width=300, height=200)
-    page.insert_text((20, 50), "Voluntary reporting area", fontsize=11)
-    page.insert_text((20, 150), "Footer line", fontsize=11)
-    path = tmp_path / "region.pdf"
-    doc.save(str(path))
-    return path
+    return text_pdf(tmp_path / "region.pdf", [(20, 50, "Voluntary reporting area"), (20, 150, "Footer line")])
 
 
 def test_region_reader_reads_a_glyph_drawn_twice_at_the_same_spot_once(tmp_path):
     # 2026-11-27: 한글에서 내보낸 휴직규정 PDF 는 한 겹에 한글만, 다른 겹에 숫자까지 같은 자리에 그렸다.
     # 원본 글이 "제제1조조"가 되어 Docling 이 옮긴 숫자("제 조 1")를 바로잡지 못했다
-    doc = fitz.open()
-    page = doc.new_page(width=300, height=200)
-    for x, ch in ((10, "A"), (28, "B")):
-        page.insert_text((x, 50), ch, fontsize=12)
-    for x, ch in ((10, "A"), (19, "1"), (28, "B")):
-        page.insert_text((x, 50), ch, fontsize=12)
-    path = tmp_path / "double.pdf"
-    doc.save(path)
+    layers = [((10, "A"), (28, "B")), ((10, "A"), (19, "1"), (28, "B"))]
+    items = tuple(Text(x, 50, ch, 12) for layer in layers for x, ch in layer)
+    path = build_pdf(tmp_path / "double.pdf", [Page(items=items)])
     reader = NativeRegionReader(path, [])
 
     text = reader.read(1, (0.0, 30.0, 300.0, 60.0))
@@ -162,14 +150,8 @@ def test_region_reader_reads_a_glyph_drawn_twice_at_the_same_spot_once(tmp_path)
 
 
 def test_page_drawn_in_two_layers_is_flagged_and_a_single_layer_page_is_not(tmp_path):
-    doc = fitz.open()
-    doubled = doc.new_page(width=300, height=200)
-    for _ in range(2):
-        doubled.insert_text((10, 50), "Article one", fontsize=12)
-    single = doc.new_page(width=300, height=200)  # 새 쪽을 만들면 앞 쪽 객체를 다시 쓸 수 없어 쪽마다 바로 그린다
-    single.insert_text((10, 50), "Article one", fontsize=12)
-    path = tmp_path / "layers.pdf"
-    doc.save(path)
+    line = Text(10, 50, "Article one", 12)
+    path = build_pdf(tmp_path / "layers.pdf", [Page(items=(line, line)), Page(items=(line,))])
     reader = NativeRegionReader(path, [])
 
     assert reader.has_duplicate_layer(1) is True
@@ -240,41 +222,40 @@ def test_symbol_codes_drawn_with_an_unknown_font_on_the_page_are_left_alone():
     assert page_symbol_chars(spans, lambda name: None) == {}
 
 
-def test_text_read_inside_a_picture_gets_the_symbol_font_glyphs(monkeypatch):
-    # 그림 영역 안 글은 NativeRegionReader 를 거치지 않아 "" 가 청크에 빈칸으로 남았다(2026-11-26)
+def test_pdf_symbol_pages_reads_symbol_codes_by_the_font_they_are_drawn_with(monkeypatch, tmp_path):
+    # pdf_adapter(pdfplumber) 경로와 그림 영역 글(docling_adapter)에는 바꾸는 단계가 없어 법령심사 PDF 의 "●" 가
+    # 코드로 남았다(2026-11-26). 이름을 가린 내장 글꼴은 글꼴 파일의 가족 이름("Wingdings")으로 알아본다
     from app.pipeline.adapters import native_spacing
 
-    class _Page:
-        def get_fonts(self, full=True):
-            return []
-
-    monkeypatch.setattr(native_spacing, "_page_chars", lambda page: [
-        {"font": "Wingdings", "text": ""}, {"font": "Malgun Gothic", "text": "법"},
+    path = text_pdf(tmp_path / "one.pdf", [(20, 50, "x")])
+    monkeypatch.setattr(native_spacing, "_page_chars", lambda page, counts=None: [
+        {"font": "Wingdings", "text": ""},
+        {"font": "CIDFont+F4", "text": "", "family": "Wingdings"},
+        {"font": "Malgun Gothic", "text": "법"},
     ])
-
-    assert native_spacing.with_page_symbols(None, _Page(), " 법제처의 업무") == "● 법제처의 업무"
-    assert native_spacing.with_page_symbols(None, _Page(), "기호 없는 글") == "기호 없는 글"
-
-
-def test_pdf_symbol_pages_maps_codes_for_the_pdfplumber_path(monkeypatch, tmp_path):
-    # pdf_adapter(pdfplumber) 경로에는 바꾸는 단계가 없어 법령심사 PDF 의 "●" 가 코드로 남았다(2026-11-26)
-    import fitz
-
-    from app.pipeline.adapters import native_spacing
-
-    path = tmp_path / "one.pdf"
-    with fitz.open() as pdf:
-        pdf.new_page()
-        pdf.save(str(path))
-    monkeypatch.setattr(native_spacing, "page_symbol_map", lambda doc, page, cache: {"": "●"})
     warnings: list[str] = []
     pages = native_spacing.PdfSymbolPages(path, warnings)
 
     symbols = pages.for_page(1)
+    out_of_range = pages.for_page(3)
     pages.close()
 
-    assert native_spacing.with_symbol_map(" 법제처", symbols) == "● 법제처"
-    assert native_spacing.with_symbol_map("그대로", {}) == "그대로" and warnings == []
+    assert native_spacing.with_symbol_map(" 법제처 ", symbols) == "● 법제처 •"
+    assert native_spacing.with_symbol_map("그대로", {}) == "그대로"
+    assert out_of_range == {} and warnings == []
+
+
+def test_pdf_symbol_pages_reports_once_and_gives_up_on_a_broken_file(tmp_path):
+    from app.pipeline.adapters import native_spacing
+
+    broken = tmp_path / "broken.pdf"
+    broken.write_bytes(b"not a pdf")
+    warnings: list[str] = []
+    pages = native_spacing.PdfSymbolPages(broken, warnings)
+
+    assert pages.for_page(1) == {} and pages.for_page(1) == {}
+    pages.close()
+    assert len(warnings) == 1
 
 
 def test_native_text_replaces_phantom_symbols_docling_misread():
@@ -297,16 +278,10 @@ def test_one_extra_symbol_alone_does_not_replace_docling_text():
 
 def test_region_read_takes_characters_whose_centre_is_inside(tmp_path):
     # Docling 영역이 글자 윗변보다 몇 pt 아래에서 시작해도 그 줄의 글자를 읽는다(임금피크제시행내규, 2026-11-27)
-    from app.pipeline.adapters.native_spacing import NativeRegionReader
-
-    doc = fitz.open()
-    page = doc.new_page(width=300, height=200)
-    page.insert_text((20, 50), "ABC DEF", fontsize=12)
-    path = tmp_path / "centre.pdf"
-    doc.save(path)
+    path = text_pdf(tmp_path / "centre.pdf", [(20, 50, "ABC DEF")], size=12)
     reader = NativeRegionReader(path, [])
 
-    # 글자 윗변(약 40.4)보다 5pt 아래(45)에서 시작하는 영역
+    # 글자 윗변(50 - 12 × 0.8 = 40.4)보다 5pt 아래(45)에서 시작하는 영역
     text = reader.read(1, (15.0, 45.0, 200.0, 56.0))
     reader.close()
 

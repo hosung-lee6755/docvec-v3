@@ -39,8 +39,14 @@ def toc_lines(text: str) -> list[str]:
     return entries
 
 
-# 옆 단 차례 줄로 받을 최대 글자 수(본문 줄이 우연히 숫자로 끝나도 차례로 받지 않게)
+# 옆 단 차례 줄로 받을 최대 글자 수(본문 줄이 우연히 숫자로 끝나도 차례로 받지 않게). 점선과 공백은 세지 않는다.
+# 점선 길이로 재면 점 사이 띄어쓰기 하나로 경계를 넘나들었다(Pub120bk 10쪽 "VANUATU . . . 539" 81자, 2026-11-30)
 _SIDE_LINE_MAX_CHARS = 80
+_LEADER_OR_SPACE_RE = re.compile(r"[.…·ㆍ‥\s]")
+
+
+def _side_line_length(text: str) -> int:
+    return len(_LEADER_OR_SPACE_RE.sub("", text))
 
 
 def toc_columns(lines: list[list[tuple]], right_edge: float) -> tuple[list[str], list[str]]:
@@ -58,7 +64,7 @@ def toc_columns(lines: list[list[tuple]], right_edge: float) -> tuple[list[str],
         if outside and _CONTINUATION_RE.match(outside):
             inside = f"{inside} {outside}".strip()
         elif (
-            outside and _has_page_number(outside) and len(outside) <= _SIDE_LINE_MAX_CHARS
+            outside and _has_page_number(outside) and _side_line_length(outside) <= _SIDE_LINE_MAX_CHARS
             and any(char.isalpha() for char in outside)
         ):
             side.append(outside)

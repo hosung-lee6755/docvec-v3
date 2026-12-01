@@ -11,7 +11,6 @@
 """
 import argparse
 import difflib
-import io
 import re
 import statistics
 import time
@@ -100,14 +99,13 @@ ENGINES = {
 
 
 def page_images_and_truth(pdf_path: str, pages: list[int]):
-    import fitz
-    from PIL import Image
+    from app.pipeline.adapters.pdf_backend import PdfFile, page_text, render
 
-    with fitz.open(pdf_path) as pdf:
+    with PdfFile(pdf_path) as pdf:
         for number in pages:
-            page = pdf[number - 1]
-            truth = page.get_text()
-            image = Image.open(io.BytesIO(page.get_pixmap(dpi=DPI).tobytes("png")))
+            with pdf.page(number) as page:
+                truth = page_text(page)
+                image = render(page, DPI)
             yield number, truth, image
 
 

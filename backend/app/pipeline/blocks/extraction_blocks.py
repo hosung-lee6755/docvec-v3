@@ -42,11 +42,11 @@ def _pdf_page_count(minio_key: str) -> int | None:
     from app.services.storage import storage_service
 
     try:
-        import fitz
+        from app.pipeline.adapters.pdf_backend import PdfFile
 
         data = storage_service.download_file(settings.minio_bucket_originals, minio_key)
-        with fitz.open(stream=data, filetype="pdf") as pdf:
-            return pdf.page_count
+        with PdfFile(data) as pdf:
+            return pdf.page_count()
     except Exception:  # noqa: BLE001 - 깨졌거나 암호화된 파일은 형식 판별 블록이 사유와 함께 거부한다
         return None
 
@@ -207,10 +207,14 @@ def _pdf_native_text(path: Path) -> str:
     if path.suffix.lower() != ".pdf":
         return ""
     try:
-        import fitz
+        from app.pipeline.adapters.pdf_backend import PdfFile, page_text
 
-        with fitz.open(str(path)) as pdf:
-            return "\n".join(page.get_text() for page in pdf)
+        texts: list[str] = []
+        with PdfFile(path) as pdf:
+            for page_no in range(1, pdf.page_count() + 1):
+                with pdf.page(page_no) as page:
+                    texts.append(page_text(page))
+        return "\n".join(texts)
     except Exception:  # noqa: BLE001 - 어휘 교정은 보조 단계다. 못 읽으면 건너뛴다
         logger.debug("PDF 글자 층을 읽지 못해 OCR 어휘 교정을 건너뛴다", exc_info=True)
         return ""
@@ -715,7 +719,8 @@ class TextExtractBlock(BaseBlock):
         # 1.61.0: 한글은 같은데 Docling 글에 원본에 없는 기호가 여러 개 끼면(띄어쓰기를 ' 로, 따옴표를 NKo 문자로 읽음) 원본
         #         글자층을 쓴다(native_spacing._has_phantom_symbols, 임금피크제시행내규, 2026-11-27).
         # 1.62.0: Docling 영역의 원본 글을 글자 중심 기준으로 읽는다(영역 윗변에 걸친 줄이 통째로 빠지던 문제, 2026-11-27).
-        return "1.62.0"
+        # 1.63.0: PDF 원본 글자층을 PyMuPDF(AGPL) 대신 pypdfium2(PDFium)로 읽는다(pdf_backend.py, 기능별 전수 대조 후 교체, 2026-11-30).
+        return "1.63.0"
 
     @property
     def category(self) -> str:

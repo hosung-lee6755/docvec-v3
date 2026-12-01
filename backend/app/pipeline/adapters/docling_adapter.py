@@ -32,13 +32,15 @@ from app.pipeline.adapters.base import (
 from app.pipeline.adapters.docling_toc import TOC_LABELS, choose_toc_lines, grid_text, toc_columns
 from app.pipeline.adapters.native_spacing import (
     NativeRegionReader,
+    PdfSymbolPages,
     choose_spacing,
     prefer_native_on_duplicate_layer,
     restore_marker,
-    with_page_symbols,
+    with_symbol_map,
 )
 from app.pipeline.adapters.outline_table_cells import DETECTED_AS as OUTLINE_DETECTED_AS
 from app.pipeline.adapters.outline_table_cells import OutlineTableReader
+from app.pipeline.adapters.pdf_backend import PdfFile, page_text, page_words, pdf_chars, render_png, top_left_box
 from app.pipeline.adapters.hwpx_structure import grid_from_cells
 from app.pipeline.adapters.ruled_tables import RuledTable, find_ruled_tables, match_ruled_table
 from app.pipeline.adapters.table_text_coverage import TextLine, lines_from_words, missing_lines, refill_cells
@@ -445,34 +447,30 @@ def _pdf_properties(file_path: Path) -> tuple[int, str | None]:
     """원본 PDF 의 (실제 쪽수, 제목 속성). Docling 은 요소가 있는 쪽만 RawPage 로 만들어 빈 쪽·그림 쪽이
     빠지므로 쪽수는 파일에서 직접 센다. 못 읽으면 (0, None)."""
     try:
-        import fitz  # pymupdf
-
-        with fitz.open(str(file_path)) as pdf:
-            return pdf.page_count, ((pdf.metadata or {}).get("title") or "").strip() or None
+        with PdfFile(file_path) as pdf:
+            info = pdf.info()
+        return info.page_count, info.title
     except Exception:
         return 0, None
 
 
-def _native_text_in_bbox(fitz_doc, page_no: int, bbox: tuple[float, float, float, float]) -> str:
+def _native_text_in_bbox(pdf: PdfFile, page_no: int, bbox: tuple[float, float, float, float],
+                         symbol_pages: PdfSymbolPages) -> str:
     """원본 PDF 텍스트 레이어에서 bbox 안의 글자를 읽는다(없으면 "").
 
     Docling 은 그림(차트)으로 분류한 영역 안의 글자를 본문에서 빼 버리고, 그림 인식은 그 영역을
     이미지로 렌더링해 OCR 한다 — 원본에 정확한 라벨·수치가 있어도 깨진 OCR 조각이 남는다.
-    bbox 는 Docling 의 PDF 좌표(왼쪽 아래 원점, top > bottom)나 왼쪽 위 원점(top < bottom) 모두 받는다."""
-    if page_no < 1 or page_no > len(fitz_doc):
-        return ""
-    import fitz
-
-    page = fitz_doc[page_no - 1]
-    left, first_y, right, second_y = bbox
-    if first_y > second_y:  # 왼쪽 아래 원점 → 왼쪽 위 원점으로 변환
-        top, bottom = page.rect.height - first_y, page.rect.height - second_y
-    else:
-        top, bottom = first_y, second_y
-    text = page.get_text("text", clip=fitz.Rect(left, top, right, bottom)).strip()
-    return with_page_symbols(fitz_doc, page, text)
+    bbox 는 Docling 의 PDF 좌표(왼쪽 아래 원점, top > bottom)나 왼쪽 위 원점(top < bottom) 모두 받는다.
+    기호 글꼴 표는 잠금을 놓은 뒤에 읽는다(PdfSymbolPages 도 같은 잠금을 잡는다)."""
+    with pdf.page(page_no) as page:
+        if page is None:
+            return ""
+        text = page_text(page, top_left_box(bbox, pdf_chars.page_size(page)[1])).strip()
+    return with_symbol_map(text, symbol_pages.for_page(page_no)) if text else text
 
 
+# 그림이 많아 글이 적은 쪽을 클라우드 VLM 으로 읽을 때 렌더링 해상도
+_VLM_RENDER_DPI = 300
 _TOC_RIGHT_OVERFLOW = 3.0
 _TOC_LEFT_MARGIN = 4.0
 # 같은 줄로 볼 낱말 세로 중심의 최대 차이(pt)
@@ -498,9 +496,8 @@ class _NativeTextReader:
     """원본 PDF 텍스트 레이어를 쪽·영역 단위로 읽는다. 처음 쓸 때 한 번만 열고, 열지 못하면 ""만 돌려준다."""
 
     def __init__(self, file_path: Path, warnings: list[str]) -> None:
-        self._path = file_path
+        self._pdf = PdfFile(file_path)
         self._warnings = warnings
-        self._doc = None
         self._failed = False
 
     def read_toc(self, page_no: int, bbox: tuple[float, float, float, float] | None) -> tuple[str, list[str]]:
@@ -510,23 +507,16 @@ class _NativeTextReader:
         if bbox is None or self._failed:
             return "", []
         try:
-            if self._doc is None:
-                import fitz  # pymupdf
-
-                self._doc = fitz.open(str(self._path))
-            if page_no < 1 or page_no > len(self._doc):
-                return "", []
-            # 점선이 길면 쪽 번호가 쪽 오른쪽 끝 밖에 찍힌 PDF 도 있어(같은 매뉴얼) 오른쪽은 넉넉히 연다
-            page = self._doc[page_no - 1]
-            first_y, second_y = bbox[1], bbox[3]
-            if first_y > second_y:  # 왼쪽 아래 원점 → 왼쪽 위 원점
-                first_y, second_y = page.rect.height - first_y, page.rect.height - second_y
-            import fitz  # pymupdf
-
-            # 왼쪽은 목차 영역에서 시작한다(옆 단·사이드바 글이 섞이지 않게). 오른쪽만 쪽 번호 열까지 넓힌다
-            left = max(0.0, min(bbox[0], bbox[2]) - _TOC_LEFT_MARGIN)
-            clip = fitz.Rect(left, first_y, page.rect.width * _TOC_RIGHT_OVERFLOW, second_y)
-            main, side = toc_columns(_word_lines(page.get_text("words", clip=clip)), max(bbox[0], bbox[2]))
+            with self._pdf.page(page_no) as page:
+                if page is None:
+                    return "", []
+                width, height = pdf_chars.page_size(page)
+                _, top, _, bottom = top_left_box(bbox, height)
+                # 왼쪽은 목차 영역에서 시작한다(옆 단·사이드바 글이 섞이지 않게). 오른쪽만 쪽 번호 열까지 넓힌다.
+                # 점선이 길면 쪽 번호가 쪽 오른쪽 끝 밖에 찍힌 PDF 도 있어(같은 매뉴얼) 오른쪽은 넉넉히 연다
+                left = max(0.0, min(bbox[0], bbox[2]) - _TOC_LEFT_MARGIN)
+                words = page_words(page, (left, top, width * _TOC_RIGHT_OVERFLOW, bottom))
+            main, side = toc_columns(_word_lines(words), max(bbox[0], bbox[2]))
             return "\n".join(main + side), side
         except Exception as exc:  # 보강일 뿐이다. 실패하면 Docling 표 칸 글로 대신한다
             self._failed = True
@@ -538,23 +528,16 @@ class _NativeTextReader:
         if bbox is None or self._failed:
             return []
         try:
-            if self._doc is None:
-                import fitz  # pymupdf
-
-                self._doc = fitz.open(str(self._path))
-            if page_no < 1 or page_no > len(self._doc):
-                return []
-            import fitz  # pymupdf
-
-            return lines_from_words(self._doc[page_no - 1].get_text("words", clip=fitz.Rect(*bbox)))
+            with self._pdf.page(page_no) as page:
+                words = page_words(page, tuple(bbox)) if page is not None else []
+            return lines_from_words(words)
         except Exception as exc:  # 보강일 뿐이다. 실패하면 표 결과를 그대로 쓴다
             self._failed = True
             self._warnings.append(f"표 영역 원본 텍스트 읽기 실패: {exc}")
             return []
 
     def close(self) -> None:
-        if self._doc is not None:
-            self._doc.close()
+        self._pdf.close()
 
 
 def _emit_text(page: RawPage, elements: list[dict], section_path: list[str], label: str, text: str,
@@ -593,16 +576,18 @@ def _attach_native_text_to_pictures(file_path: Path, pages_by_no: dict[int, RawP
     regions = [(no, r) for no, page in pages_by_no.items() for r in page.image_regions if any(r.bbox)]
     if not regions:
         return
+    symbol_pages = PdfSymbolPages(file_path, warnings)
+    pdf = PdfFile(file_path)
     try:
-        import fitz  # pymupdf
-
-        with fitz.open(str(file_path)) as fitz_doc:
-            for page_no, region in regions:
-                text = _native_text_in_bbox(fitz_doc, page_no, region.bbox)
-                if text:
-                    region.native_text = text
+        for page_no, region in regions:
+            text = _native_text_in_bbox(pdf, page_no, region.bbox, symbol_pages)
+            if text:
+                region.native_text = text
     except Exception as exc:  # 보강일 뿐이므로 실패해도 기존 OCR 경로로 계속한다
         warnings.append(f"그림 영역 원본 텍스트 읽기 실패: {exc}")
+    finally:
+        symbol_pages.close()
+        pdf.close()
 
 
 def _escalate_low_coverage_pages(
@@ -628,7 +613,7 @@ def _escalate_low_coverage_pages(
     from app.pipeline.adapters.pdf_adapter import PDFAdapter, _cloud_vlm_ocr, _text_coverage
 
     escalated = False
-    fitz_doc = None
+    pdf = PdfFile(file_path)
     try:
         for page_no, page in pages_by_no.items():
             native_text = _page_native_text(page)
@@ -640,13 +625,9 @@ def _escalate_low_coverage_pages(
             )
             if not needs_escalation:
                 continue
-            if fitz_doc is None:
-                import fitz  # pymupdf
-
-                fitz_doc = fitz.open(str(file_path))
             try:
-                pixmap = fitz_doc[page_no - 1].get_pixmap(dpi=300)
-                page_image_bytes = pixmap.tobytes("png")
+                with pdf.page(page_no) as render_page:
+                    page_image_bytes = render_png(render_page, _VLM_RENDER_DPI)
             except Exception as render_exc:
                 warnings.append(f"page {page_no} vlm render failed: {render_exc}")
                 continue
@@ -671,8 +652,7 @@ def _escalate_low_coverage_pages(
             })
             escalated = True
     finally:
-        if fitz_doc is not None:
-            fitz_doc.close()
+        pdf.close()
     return escalated
 
 

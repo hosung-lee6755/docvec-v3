@@ -1,35 +1,28 @@
 """윤곽선 글자 표의 칸 OCR(2026-11-27, 법령심사 보고서 7쪽 "필수 데이터 8종" 표)."""
-import fitz
 import pytest
 
 from app.pipeline.adapters import outline_table_cells as otc
+from tests.unit.pdf_factory import Page, Picture, Rect, build_pdf
 
 # 3×3 격자. 진짜 표로 볼 만큼 칸이 많다
 CELLS = [(50.0 + 60 * c, 50.0 + 30 * r, 110.0 + 60 * c, 80.0 + 30 * r) for r in range(3) for c in range(3)]
 
 
 def _pdf(tmp_path, glyph_shapes: int, cells=CELLS, with_image: bool = False):
-    doc = fitz.open()
-    page = doc.new_page(width=300, height=200)
-    for cell in cells:
-        page.draw_rect(fitz.Rect(*cell))
+    items: list = [Rect(*cell, fill=(255, 255, 255)) for cell in cells]
     # 윤곽선 글자 대신 칸 안에 작은 도형을 그린다
-    for i in range(glyph_shapes):
-        x = 55 + (i % 40) * 4.5
-        page.draw_rect(fitz.Rect(x, 60, x + 2, 66), fill=(0, 0, 0))
+    items += [Rect(55 + (i % 40) * 4.5, 60, 57 + (i % 40) * 4.5, 66) for i in range(glyph_shapes)]
     if with_image:
-        pixmap = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 20, 20), False)
-        page.insert_image(fitz.Rect(50, 50, 230, 140), pixmap=pixmap)
+        items.append(Picture(50, 50, 230, 140))
     path = tmp_path / f"outline_{glyph_shapes}_{len(cells)}_{with_image}.pdf"
-    doc.save(path)
-    return path
+    return build_pdf(path, [Page(300, 200, tuple(items))])
 
 
 @pytest.fixture
 def fake_ocr(monkeypatch):
     calls: list = []
-    monkeypatch.setattr(otc, "mean_confidence", lambda page, bbox: 90.0)
-    monkeypatch.setattr(otc, "ocr_cells", lambda page, boxes: calls.append(boxes) or {boxes[0]: "법령 데이터"})
+    monkeypatch.setattr(otc, "mean_confidence", lambda image: 90.0)
+    monkeypatch.setattr(otc, "ocr_cells", lambda image, area, boxes: calls.append(boxes) or {boxes[0]: "법령 데이터"})
     return calls
 
 
@@ -72,7 +65,7 @@ def test_a_frame_covered_by_a_screenshot_is_not_ocred(tmp_path, fake_ocr):
 
 
 def test_a_table_read_with_low_confidence_is_dropped(tmp_path, monkeypatch, fake_ocr):
-    monkeypatch.setattr(otc, "mean_confidence", lambda page, bbox: 40.0)
+    monkeypatch.setattr(otc, "mean_confidence", lambda image: 40.0)
     reader = otc.OutlineTableReader(_pdf(tmp_path, 40), [])
 
     assert reader.read(1, CELLS) is None

@@ -12,10 +12,9 @@ from app.pipeline.formats import IMAGE_SUFFIXES
 
 
 def image_to_pdf_bytes(file_path: Path) -> bytes:
-    import fitz
+    from app.pipeline.adapters.pdf_backend import image_to_pdf_bytes as convert
 
-    with fitz.open(str(file_path)) as image:
-        return image.convert_to_pdf()
+    return convert(file_path)
 
 
 class ImageAdapter(BaseAdapter):

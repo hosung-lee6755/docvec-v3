@@ -467,16 +467,17 @@ def pdf_pages_text_for(document_id: str) -> list[dict] | None:
     generated PDF's pagination is the only page structure available, so this
     (not Document.page_map) is what page-syncs the 원문 대조 tab for those
     formats. Returns None if no PDF preview is cached yet."""
-    import fitz
+    from app.pipeline.adapters.pdf_backend import PdfFile, page_text
 
     data = cached_preview_pdf(document_id)
     if data is None:
         return None
-    doc = fitz.open(stream=data, filetype="pdf")
-    try:
-        return [{"page_number": i + 1, "text": doc[i].get_text()} for i in range(doc.page_count)]
-    finally:
-        doc.close()
+    pages: list[dict] = []
+    with PdfFile(data) as pdf:
+        for page_no in range(1, pdf.page_count() + 1):
+            with pdf.page(page_no) as page:
+                pages.append({"page_number": page_no, "text": page_text(page)})
+    return pages
 
 
 def preview_is_faithful(document_id: str, filename: str) -> bool:

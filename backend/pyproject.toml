@@ -42,7 +42,8 @@ minio = "^7.2.11"
 
 # Document parsing
 pdfplumber = "^0.11.4"
-pymupdf = "^1.25.0"
+# PDF 글자층·렌더링(2026-11-30 PyMuPDF(AGPL) 대체, Apache-2.0/BSD). PDFium 은 스레드 안전하지 않아 pdf_chars.pdfium_lock 으로 감싼다.
+pypdfium2 = "^5.11.0"
 python-docx = "^1.1.2"
 openpyxl = "^3.1.5"
 

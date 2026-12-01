@@ -825,7 +825,8 @@ class StructureAnalyzeBlock(BaseBlock):
         #         절 경로가 "목 차 > …"로 보였다(행정·공공기관 예방점검 가이드 청크 313개, 2026-11-27).
         # 1.27.0: 문서 유형을 정해 detected_document_type 을 기록하고, 규정·법령이면 편·장·절·관·조 번호 체계로 제목 단계를
         #         다시 매기며 "제1조(목적) 본문"을 조 제목과 본문으로 나눈다(legal_structure.py, 2026-11-27).
-        return "1.27.0"
+        # 1.28.0: 제목 글꼴 크기를 pypdfium2(PDFium) 글자층에서 읽는다(pdf_heading_fonts.py, 2026-11-30).
+        return "1.28.0"
 
     @property
     def category(self) -> str:

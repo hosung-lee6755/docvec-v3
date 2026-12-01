@@ -18,11 +18,14 @@ from app.pipeline.adapters.native_spacing import PdfSymbolPages, with_symbol_map
 from app.pipeline.adapters.outline_table_cells import CONFIDENCE as OUTLINE_CONFIDENCE
 from app.pipeline.adapters.outline_table_cells import DETECTED_AS as OUTLINE_DETECTED_AS
 from app.pipeline.adapters.outline_table_cells import OutlineTableReader
+from app.pipeline.adapters.pdf_backend import PdfFile, page_images, render_png
 from app.pipeline.adapters.ruled_table_grid import merged_cell_grid
 from app.pipeline.adapters.symbol_fonts import is_symbol_code
 from app.pipeline.adapters.table_order import sorted_by_reading_order
 
 _POINTS_PER_CM = 72 / 2.54
+# 쪽 전체 OCR 에 쓰는 렌더링 해상도
+_OCR_RENDER_DPI = 300
 # Reference density for a "fully covered" text page, per engine_design.md
 # §13.5's text_density < 5.0 chars/cm² OCR-candidate threshold. Used to derive
 # a 0-1 native_text_coverage ratio from raw character density.
@@ -510,7 +513,6 @@ class PDFAdapter(BaseAdapter):
     def extract(self, file_path: Path, options: dict) -> RawParsedDocument:
         import io
 
-        import fitz  # pymupdf
         import pdfplumber
         import pytesseract
         from PIL import Image
@@ -524,23 +526,19 @@ class PDFAdapter(BaseAdapter):
         pages = []
         warnings = []
         ocr_used = False
-        fitz_doc = None
+        pdf_file = PdfFile(file_path)
         symbol_pages = PdfSymbolPages(file_path, warnings)
         outline_tables = OutlineTableReader(file_path, warnings)
         line_layout: list[dict] = []
         # 메타 정보 생성.txt 1절 document_created_at — PDF info dict의
-        # creationDate("D:YYYYMMDDHHmmSS..." 형식)를 읽는다. 별도의 짧은 fitz
-        # 세션으로 처리해 아래 본문 추출(pdfplumber 기반) 로직과 독립적으로
-        # 동작하며, 손상되었거나 값이 없으면 None으로 남긴다(그레이스풀 폴백).
+        # CreationDate("D:YYYYMMDDHHmmSS..." 형식)를 읽는다. 아래 본문 추출(pdfplumber 기반)
+        # 로직과 독립적으로 동작하며, 손상되었거나 값이 없으면 None으로 남긴다(그레이스풀 폴백).
         document_created_at = None
         document_title = None
         try:
-            meta_doc = fitz.open(str(file_path))
-            try:
-                document_created_at = _parse_pdf_date(meta_doc.metadata.get("creationDate"))
-                document_title = (meta_doc.metadata.get("title") or "").strip() or None
-            finally:
-                meta_doc.close()
+            info = pdf_file.info()
+            document_created_at = _parse_pdf_date(info.creation_date)
+            document_title = info.title
         except Exception:
             pass
         # Global, not per-page — Document.tables[*] (extraction_blocks.py) is
@@ -637,12 +635,10 @@ class PDFAdapter(BaseAdapter):
                         coverage < self._OCR_COVERAGE_THRESHOLD and not trusted_native_text
                     )
                     if needs_ocr:
-                        if fitz_doc is None:
-                            fitz_doc = fitz.open(str(file_path))
                         ocr_text = ""
                         try:
-                            pixmap = fitz_doc[page_num - 1].get_pixmap(dpi=300)
-                            page_image_bytes = pixmap.tobytes("png")
+                            with pdf_file.page(page_num) as render_page:
+                                page_image_bytes = render_png(render_page, _OCR_RENDER_DPI)
                         except Exception as render_exc:
                             warnings.append(f"page {page_num} render failed: {render_exc}")
                             page_image_bytes = None
@@ -727,23 +723,12 @@ class PDFAdapter(BaseAdapter):
                     image_regions: list[RawImageRegion] = []
                     if block_type != "ocr":
                         try:
-                            if fitz_doc is None:
-                                fitz_doc = fitz.open(str(file_path))
-                            seen_xrefs: set[int] = set()
-                            for img_info in fitz_doc[page_num - 1].get_image_info(xrefs=True):
-                                xref = img_info.get("xref")
-                                if not xref or xref in seen_xrefs:
-                                    continue
-                                seen_xrefs.add(xref)
-                                extracted = fitz_doc.extract_image(xref)
-                                if extracted and extracted.get("image"):
-                                    image_regions.append(
-                                        RawImageRegion(
-                                            page_number=page_num,
-                                            bbox=tuple(img_info.get("bbox", (0, 0, 0, 0))),
-                                            image_bytes=extracted["image"],
-                                        )
-                                    )
+                            with pdf_file.page(page_num) as image_page:
+                                found_images = page_images(image_page) if image_page is not None else []
+                            image_regions = [
+                                RawImageRegion(page_number=page_num, bbox=box, image_bytes=data)
+                                for box, data in found_images
+                            ]
                         except Exception as img_exc:
                             warnings.append(f"page {page_num} image extraction failed: {img_exc}")
 
@@ -786,8 +771,7 @@ class PDFAdapter(BaseAdapter):
         finally:
             symbol_pages.close()
             outline_tables.close()
-            if fitz_doc is not None:
-                fitz_doc.close()
+            pdf_file.close()
 
     def extract_metadata(self, file_path: Path) -> dict:
         return {"file_path": str(file_path)}

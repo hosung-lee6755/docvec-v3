@@ -1,20 +1,13 @@
 """글자를 윤곽선으로 그린 쪽 찾기. 이런 쪽은 글자 층이 비어 Docling 이 본문을 읽지 못한다(2026-11-25)."""
-import fitz
-
 from app.pipeline.adapters.pdf_outline_text import outline_text_pages, outline_text_share
+from tests.unit.pdf_factory import Page, Rect, Text, build_pdf
 
 
 def _pdf(tmp_path):
-    pdf = fitz.open()
-    text_page = pdf.new_page()
-    text_page.insert_text((50, 80), "Native text layer line " * 4)
-    outline_page = pdf.new_page()
-    for i in range(150):  # 글자 윤곽선 대신 짧은 선을 많이 그린다
-        outline_page.draw_line((50 + i, 100), (52 + i, 110))
-    pdf.new_page()  # 빈 쪽
-    path = tmp_path / "mixed.pdf"
-    pdf.save(path)
-    return path
+    text_page = Page(612, 792, (Text(50, 80, "Native text layer line " * 4),))
+    # 글자 윤곽선 대신 작은 도형을 많이 그린다
+    outline_page = Page(612, 792, tuple(Rect(50 + i, 100, 52 + i, 110) for i in range(150)))
+    return build_pdf(tmp_path / "mixed.pdf", [text_page, outline_page, Page(612, 792)])
 
 
 def test_outline_text_pages_finds_pages_drawn_without_a_text_layer(tmp_path):

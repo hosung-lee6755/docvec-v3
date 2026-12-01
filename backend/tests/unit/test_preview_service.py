@@ -411,15 +411,14 @@ def test_is_approximate(suffix, kind, expected):
 
 
 def _pdf_bytes(*page_texts: str) -> bytes:
-    import fitz
+    import tempfile
+    from pathlib import Path
 
-    doc = fitz.open()
-    for text in page_texts:
-        page = doc.new_page()
-        page.insert_text((72, 72), text)
-    data = doc.tobytes()
-    doc.close()
-    return data
+    from tests.unit.pdf_factory import Page, Text, build_pdf
+
+    with tempfile.TemporaryDirectory() as folder:
+        pages = [Page(612, 792, (Text(72, 72, text),)) for text in page_texts]
+        return build_pdf(Path(folder) / "pages.pdf", pages).read_bytes()
 
 
 def test_pdf_pages_text_for_extracts_text_per_page_from_cached_pdf():

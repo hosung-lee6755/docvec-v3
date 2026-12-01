@@ -7,7 +7,6 @@ PPT 에서 내보낸 PDF 는 표 안의 글자를 글꼴 대신 윤곽선 도형
 칸이 모두 빈 표 안에 그린 도형이 많으면 윤곽선 글자 표로 보고, 표 영역만 한 번 렌더링해 칸마다 OCR 한다.
 쪽 전체 OCR 여부를 정하는 기준은 그대로 둔다.
 """
-import io
 import logging
 from pathlib import Path
 
@@ -37,24 +36,22 @@ def _overlaps(rect: Box, box: Box) -> bool:
     return rect[0] < box[2] and rect[2] > box[0] and rect[1] < box[3] and rect[3] > box[1]
 
 
-def drawings_inside(fitz_page, bbox: Box) -> int:
-    """표 영역과 겹치는 그린 도형 수."""
-    count = 0
-    for drawing in fitz_page.get_drawings():
-        rect = drawing.get("rect")
-        if rect is not None and _overlaps((rect.x0, rect.y0, rect.x1, rect.y1), bbox):
-            count += 1
-    return count
+def drawings_inside(page, bbox: Box) -> int:
+    """표 영역과 겹치는 그린 도형 수. PDFium 쪽이며 호출하는 쪽이 잠금을 잡는다."""
+    from app.pipeline.adapters.pdf_backend import drawing_boxes
+
+    return sum(1 for rect in drawing_boxes(page) if _overlaps(rect, bbox))
 
 
-def image_share(fitz_page, bbox: Box) -> float:
-    """표 영역에서 그림이 덮는 넓이의 비율."""
+def image_share(page, bbox: Box) -> float:
+    """표 영역에서 그림이 덮는 넓이의 비율. PDFium 쪽이며 호출하는 쪽이 잠금을 잡는다."""
+    from app.pipeline.adapters.pdf_backend import image_boxes
+
     area = (bbox[2] - bbox[0]) * (bbox[3] - bbox[1])
     if area <= 0:
         return 0.0
     covered = 0.0
-    for info in fitz_page.get_image_info():
-        x0, y0, x1, y1 = info["bbox"]
+    for x0, y0, x1, y1 in image_boxes(page):
         width = min(x1, bbox[2]) - max(x0, bbox[0])
         height = min(y1, bbox[3]) - max(y0, bbox[1])
         if width > 0 and height > 0:
@@ -62,16 +59,12 @@ def image_share(fitz_page, bbox: Box) -> float:
     return covered / area
 
 
-def mean_confidence(fitz_page, bbox: Box) -> float | None:
-    """표 영역 전체를 한 번 OCR 한 낱말 평균 신뢰도(0~100). 낱말이 없으면 None."""
-    import fitz
+def mean_confidence(image) -> float | None:
+    """표 영역 그림 전체를 한 번 OCR 한 낱말 평균 신뢰도(0~100). 낱말이 없으면 None."""
     import pytesseract
-    from PIL import Image
 
-    pixmap = fitz_page.get_pixmap(dpi=_RENDER_DPI, clip=fitz.Rect(*bbox))
-    image = Image.open(io.BytesIO(pixmap.tobytes("png"))).convert("L")
     data = pytesseract.image_to_data(
-        image, lang="kor+eng", config=_TESSERACT_CELL_CONFIG, output_type=pytesseract.Output.DICT,
+        image.convert("L"), lang="kor+eng", config=_TESSERACT_CELL_CONFIG, output_type=pytesseract.Output.DICT,
     )
     scores = []
     for word, conf in zip(data["text"], data["conf"], strict=False):
@@ -95,17 +88,9 @@ def _ocr(image) -> str:
     return " ".join(text.split())
 
 
-def ocr_cells(fitz_page, boxes: list[Box]) -> dict[Box, str]:
-    """칸 좌표(위쪽 원점, pt) → OCR 글. 표 영역을 한 번만 렌더링해 칸마다 잘라 읽는다."""
-    import fitz
-    from PIL import Image
-
-    if not boxes:
-        return {}
-    area = _union(boxes)
+def ocr_cells(image, area: Box, boxes: list[Box]) -> dict[Box, str]:
+    """칸 좌표(위쪽 원점, pt) → OCR 글. image 는 area 를 _RENDER_DPI 로 그린 그림이며 칸마다 잘라 읽는다."""
     scale = _RENDER_DPI / 72
-    pixmap = fitz_page.get_pixmap(dpi=_RENDER_DPI, clip=fitz.Rect(*area))
-    image = Image.open(io.BytesIO(pixmap.tobytes("png")))
     texts: dict[Box, str] = {}
     for box in boxes:
         left = max(0, int((box[0] - area[0] + _CELL_INSET) * scale))
@@ -121,33 +106,44 @@ def ocr_cells(fitz_page, boxes: list[Box]) -> dict[Box, str]:
 
 
 class OutlineTableReader:
-    """쪽마다 PDF 를 다시 열지 않도록 문서 하나를 열어 두고 윤곽선 글자 표의 칸을 읽는다."""
+    """쪽마다 PDF 를 다시 열지 않도록 문서 하나를 열어 두고 윤곽선 글자 표의 칸을 읽는다.
+    표 영역은 PDFium 잠금 안에서 한 번만 그리고, OCR 은 잠금을 놓은 뒤에 한다(Docling 이 같은 잠금을 쓴다)."""
 
     def __init__(self, path: Path, warnings: list[str]) -> None:
-        self._path = path
+        from app.pipeline.adapters.pdf_backend import PdfFile
+
+        self._pdf = PdfFile(path)
         self._warnings = warnings
-        self._doc = None
+        self._opened = False
         self._failed = False
+
+    def _area_image(self, page_number: int, area: Box):
+        """윤곽선 글자 표로 보이면 표 영역 그림, 아니면 None."""
+        from app.pipeline.adapters.pdf_backend import render
+
+        with self._pdf.page(page_number) as page:
+            self._opened = True
+            if page is None:
+                return None
+            if drawings_inside(page, area) < MIN_DRAWINGS_IN_TABLE or image_share(page, area) > MAX_IMAGE_SHARE:
+                return None
+            return render(page, _RENDER_DPI, area)
 
     def read(self, page_number: int, boxes: list[Box]) -> dict[Box, str] | None:
         """윤곽선 글자 표이면 칸 → 글, 아니면 None. 실패하면 경고를 남기고 None(지금처럼 표를 버린다)."""
         if self._failed or len(boxes) < MIN_CELLS:
             return None
         try:
-            if self._doc is None:
-                import fitz
-
-                self._doc = fitz.open(str(self._path))
-            page = self._doc[page_number - 1]
             area = _union(boxes)
-            if drawings_inside(page, area) < MIN_DRAWINGS_IN_TABLE or image_share(page, area) > MAX_IMAGE_SHARE:
+            image = self._area_image(page_number, area)
+            if image is None:
                 return None
-            confidence = mean_confidence(page, area)
+            confidence = mean_confidence(image)
             if confidence is None or confidence < MIN_MEAN_CONFIDENCE:
                 return None
-            texts = ocr_cells(page, boxes)
+            texts = ocr_cells(image, area, boxes)
         except Exception as exc:  # noqa: BLE001 - 보강일 뿐이다. 실패하면 예전처럼 빈 표를 버린다
-            self._failed = self._doc is None
+            self._failed = not self._opened
             self._warnings.append(f"page {page_number} 윤곽선 글자 표를 읽지 못했습니다: {exc}")
             logger.warning("outline table OCR failed on page %s: %s", page_number, exc)
             return None
@@ -158,6 +154,4 @@ class OutlineTableReader:
         return texts or None
 
     def close(self) -> None:
-        if self._doc is not None:
-            self._doc.close()
-            self._doc = None
+        self._pdf.close()

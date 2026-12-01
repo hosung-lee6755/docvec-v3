@@ -10,6 +10,18 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from tests.unit.pdf_factory import HANGUL_FONT, Page, Text, build_pdf, text_pdf
+
+
+class _NoSymbolPages:
+    """기호 글꼴 코드가 없는 쪽(PdfSymbolPages 대역)."""
+
+    def for_page(self, page_no):
+        return {}
+
+
+_NO_SYMBOLS = _NoSymbolPages()
+
 
 class _FakeBBox:
     def __init__(self, l, t, r, b):
@@ -250,34 +262,30 @@ def test_picture_item_image_bytes_none_when_get_image_returns_none(fake_docling_
     assert parsed.pages[0].image_regions[0].image_bytes is None
 
 
-class _FakePixmap:
-    def tobytes(self, fmt):
-        return b"FAKE_PAGE_PNG"
+class _FakePdfFile:
+    """가짜 PDF(b"%PDF-1.4")라 PDFium 이 열 수 없다. 쪽은 None(글자 층 없음)으로 돌려준다."""
 
+    def __init__(self, source):
+        pass
 
-class _FakeFitzPage:
-    def get_pixmap(self, dpi=300):
-        return _FakePixmap()
+    def info(self):
+        raise ValueError("가짜 PDF")
 
+    def page(self, page_no):
+        from contextlib import nullcontext
 
-class _FakeFitzDoc:
-    def __getitem__(self, idx):
-        return _FakeFitzPage()
+        return nullcontext(None)
 
     def close(self):
         pass
 
 
 @pytest.fixture
-def fake_fitz_module(monkeypatch):
-    """docling_adapter._escalate_low_coverage_pages는 함수 내부에서 지연
-    import로 fitz(pymupdf)를 불러온다 — pdf_adapter.py의 기존 VLM OCR 폴백과
-    동일하게 페이지를 PNG로 렌더링하는 용도라 실제 PDF 렌더링 없이 최소
-    fake로 검증한다."""
-    fitz_mod = types.ModuleType("fitz")
-    fitz_mod.open = lambda path: _FakeFitzDoc()
-    monkeypatch.setitem(sys.modules, "fitz", fitz_mod)
-    return fitz_mod
+def fake_page_render(monkeypatch):
+    """docling_adapter._escalate_low_coverage_pages 는 pdf_adapter.py 의 VLM OCR 폴백과 같이 쪽을 PNG 로
+    그린다. 실제 PDF 렌더링 없이 최소 가짜로 검증한다."""
+    monkeypatch.setattr("app.pipeline.adapters.docling_adapter.PdfFile", _FakePdfFile)
+    monkeypatch.setattr("app.pipeline.adapters.docling_adapter.render_png", lambda page, dpi: b"FAKE_PAGE_PNG")
 
 
 # 서울시 도시 범죄 취약지 분석 PDF 실증(2026-07-29)에서 확인된 케이스와
@@ -286,7 +294,7 @@ _NEAR_FULL_PAGE_PICTURE_BBOX = (0, 0, 100, 95)
 
 
 def test_low_coverage_page_escalates_to_vlm_when_key_registered(
-    fake_docling_module, fake_fitz_module, tmp_path, monkeypatch,
+    fake_docling_module, fake_page_render, tmp_path, monkeypatch,
 ):
     from app.pipeline.adapters.docling_adapter import DoclingAdapter
 
@@ -317,7 +325,7 @@ def test_low_coverage_page_escalates_to_vlm_when_key_registered(
 def test_no_escalation_without_registered_vision_key(fake_docling_module, tmp_path, monkeypatch):
     """BYOK 키가 없으면(_resolve_vision_credentials가 {} 반환, process.py)
     options에 vision_backend/vision_api_key가 아예 없다 — 기존 EasyOCR-only
-    동작과 완전히 동일해야 하고, fitz/클라우드 호출이 시도조차 되면 안 된다."""
+    동작과 완전히 동일해야 하고, 쪽 렌더링과 클라우드 호출이 시도조차 되면 안 된다."""
     from app.pipeline.adapters.docling_adapter import DoclingAdapter
 
     items = [(_FakePictureItem(page_no=1, bbox=_NEAR_FULL_PAGE_PICTURE_BBOX, image=None), 0)]
@@ -336,35 +344,29 @@ def test_no_escalation_without_registered_vision_key(fake_docling_module, tmp_pa
     assert not any(el["type"] == "vlm_ocr" for el in parsed.metadata["elements"])
 
 
-def test_native_text_in_bbox_reads_text_layer_inside_bottom_left_bbox():
+def test_native_text_in_bbox_reads_text_layer_inside_bottom_left_bbox(tmp_path):
     # Docling 의 그림 bbox 는 PDF 좌표(왼쪽 아래 원점, t > b) — 차트 안 글자는 원본 텍스트 레이어에서 그대로 읽는다.
-    import fitz
-
     from app.pipeline.adapters.docling_adapter import _native_text_in_bbox
+    from app.pipeline.adapters.pdf_backend import PdfFile
 
-    pdf = fitz.open()
-    page = pdf.new_page(width=400, height=400)
-    page.insert_text((60, 100), "inside 69,734", fontsize=12)  # 위에서 100 → 아래에서 300
-    page.insert_text((60, 300), "outside", fontsize=12)
-    text = _native_text_in_bbox(pdf, 1, (40.0, 330.0, 360.0, 270.0))
-    pdf.close()
+    # 위에서 100 → 아래에서 300
+    path = text_pdf(tmp_path / "chart.pdf", [(60, 100, "inside 69,734"), (60, 300, "outside")], 12, 400, 400)
+    with PdfFile(path) as pdf:
+        text = _native_text_in_bbox(pdf, 1, (40.0, 330.0, 360.0, 270.0), _NO_SYMBOLS)
 
     assert "69,734" in text
     assert "outside" not in text
 
 
-def test_native_text_in_bbox_accepts_top_left_bbox_and_empty_region():
-    import fitz
-
+def test_native_text_in_bbox_accepts_top_left_bbox_and_empty_region(tmp_path):
     from app.pipeline.adapters.docling_adapter import _native_text_in_bbox
+    from app.pipeline.adapters.pdf_backend import PdfFile
 
-    pdf = fitz.open()
-    page = pdf.new_page(width=400, height=400)
-    page.insert_text((60, 100), "label 41", fontsize=12)
-    inside = _native_text_in_bbox(pdf, 1, (40.0, 70.0, 360.0, 130.0))  # 왼쪽 위 원점(t < b)
-    empty = _native_text_in_bbox(pdf, 1, (40.0, 200.0, 360.0, 250.0))
-    out_of_range = _native_text_in_bbox(pdf, 5, (40.0, 70.0, 360.0, 130.0))
-    pdf.close()
+    path = text_pdf(tmp_path / "label.pdf", [(60, 100, "label 41")], 12, 400, 400)
+    with PdfFile(path) as pdf:
+        inside = _native_text_in_bbox(pdf, 1, (40.0, 70.0, 360.0, 130.0), _NO_SYMBOLS)  # 왼쪽 위 원점(t < b)
+        empty = _native_text_in_bbox(pdf, 1, (40.0, 200.0, 360.0, 250.0), _NO_SYMBOLS)
+        out_of_range = _native_text_in_bbox(pdf, 5, (40.0, 70.0, 360.0, 130.0), _NO_SYMBOLS)
 
     assert "label" in inside
     assert empty == ""
@@ -373,18 +375,12 @@ def test_native_text_in_bbox_accepts_top_left_bbox_and_empty_region():
 
 def test_pdf_properties_report_real_page_count_and_title_even_with_blank_pages(tmp_path):
     # Docling 은 요소가 있는 쪽만 RawPage 로 만든다 — 쪽수와 제목 속성은 원본 PDF 에서 직접 읽는다.
-    import fitz
-
     from app.pipeline.adapters.docling_adapter import _pdf_properties
 
-    pdf = fitz.open()
-    pdf.new_page().insert_text((72, 100), "첫 쪽", fontsize=12)
-    pdf.new_page()  # 빈 쪽
-    pdf.new_page()  # 빈 쪽
-    pdf.set_metadata({"title": "디지털 정부서비스 UI/UX 가이드라인"})
-    path = tmp_path / "blank-pages.pdf"
-    pdf.save(path)
-    pdf.close()
+    first = Page(595, 842, (Text(72, 100, "첫 쪽", 12, HANGUL_FONT),))
+    # 둘째, 셋째 쪽은 빈 쪽이다
+    path = build_pdf(tmp_path / "blank-pages.pdf", [first, Page(595, 842), Page(595, 842)],
+                     title="디지털 정부서비스 UI/UX 가이드라인")
 
     page_count, title = _pdf_properties(path)
 
@@ -410,19 +406,11 @@ def _toc_item(rows, page_no, bbox):
 
 
 def test_toc_lines_are_read_from_the_pdf_text_layer_with_page_numbers(fake_docling_module, tmp_path):
-    import fitz
-
     from app.pipeline.adapters.docling_adapter import DoclingAdapter
 
-    pdf_path = tmp_path / "toc.pdf"
-    with fitz.open() as pdf:
-        page = pdf.new_page(width=595, height=842)
-        page.insert_text((80, 100), "1. Overview ..........")
-        page.insert_text((80, 130), "2. Scope ..........")
-        # 쪽 번호는 항목과 따로 찍혀 있고(다른 글 블록), 쪽 오른쪽 끝 너머에 있을 수도 있다
-        page.insert_text((400, 100), "3")
-        page.insert_text((400, 130), "12")
-        pdf.save(str(pdf_path))
+    # 쪽 번호는 항목과 따로 찍혀 있고(다른 글 블록), 쪽 오른쪽 끝 너머에 있을 수도 있다
+    lines = [(80, 100, "1. Overview .........."), (80, 130, "2. Scope .........."), (400, 100, "3"), (400, 130, "12")]
+    pdf_path = text_pdf(tmp_path / "toc.pdf", lines, 11, 595, 842)
     # Docling 의 목차 영역은 쪽 번호 열을 빠뜨리고(오른쪽 끝 300) 표 칸 글도 비어 있다
     toc = _toc_item([["", ""]], page_no=1, bbox=(70, 842 - 80, 300, 842 - 140))
     fake_docling_module["fake_document"] = _FakeDoclingDocument([(toc, 0)])
@@ -436,14 +424,9 @@ def test_toc_lines_are_read_from_the_pdf_text_layer_with_page_numbers(fake_docli
 
 
 def test_toc_without_text_layer_falls_back_to_the_docling_cells(fake_docling_module, tmp_path):
-    import fitz
-
     from app.pipeline.adapters.docling_adapter import DoclingAdapter
 
-    pdf_path = tmp_path / "scan.pdf"
-    with fitz.open() as pdf:
-        pdf.new_page(width=595, height=842)
-        pdf.save(str(pdf_path))
+    pdf_path = build_pdf(tmp_path / "scan.pdf", [Page(595, 842)])
     toc = _toc_item([["항목", "쪽"], ["1. 개요", "3"]], page_no=1, bbox=(70, 762, 300, 702))
     fake_docling_module["fake_document"] = _FakeDoclingDocument([(toc, 0)])
 
@@ -569,19 +552,11 @@ def test_a_title_line_taken_from_above_the_table_is_not_left_behind(fake_docling
 def test_toc_text_read_across_the_page_is_not_written_again_from_the_next_column(fake_docling_module, tmp_path):
     # Pub120bk 260쪽: 나라별 차례 상자는 두 단인데 Docling 은 왼쪽 단만 차례로 잡고 오른쪽 단 항목("Time Zone",
     # "298")을 따로 본문 글로 돌려준다. 차례 줄을 쪽 너비로 읽어 두 단이 한 줄로 섞이고 오른쪽 단은 두 번 나왔다. 왼쪽 단 다음에 오른쪽 단을 적는다(2026-11-26)
-    import fitz
-
     from app.pipeline.adapters.docling_adapter import DoclingAdapter
 
-    pdf_path = tmp_path / "toc2.pdf"
-    with fitz.open() as pdf:
-        page = pdf.new_page(width=595, height=842)
-        page.insert_text((60, 100), "General 280")
-        page.insert_text((320, 100), "Time Zone 298")
-        page.insert_text((60, 120), "Currency 284")
-        page.insert_text((320, 120), "U.S. Embassy 298")
-        page.insert_text((320, 300), "New Zealand is located in the Pacific.")
-        pdf.save(str(pdf_path))
+    lines = [(60, 100, "General 280"), (320, 100, "Time Zone 298"), (60, 120, "Currency 284"),
+             (320, 120, "U.S. Embassy 298"), (320, 300, "New Zealand is located in the Pacific.")]
+    pdf_path = text_pdf(tmp_path / "toc2.pdf", lines, 11, 595, 842)
     toc = _toc_item([["", ""]], page_no=1, bbox=(50, 842 - 85, 300, 842 - 125))
     items = [
         (toc, 0),
