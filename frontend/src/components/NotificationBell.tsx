@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, Bell, ClipboardCheck, MessageSquare, ServerCrash, X } from 'lucide-react'
+import { AlertTriangle, Bell, ClipboardCheck, EyeOff, MessageSquare, ServerCrash, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import {
   useDeleteNotification,
@@ -11,6 +11,7 @@ import {
 } from '../hooks/useNotifications'
 import type { AppNotification, NotificationKind } from '../hooks/useNotifications'
 import { formatElapsed } from '../lib/elapsedTime'
+import { errorCause } from '../lib/apiError'
 
 // 전체 점검 2-7 — 사이드바 아래쪽의 알림 단추. 누르면 최근 알림 목록이 열린다.
 
@@ -21,6 +22,8 @@ const KIND_VIEW: Record<NotificationKind, { icon: LucideIcon; tone: 'danger' | '
   inquiry_created: { icon: MessageSquare, tone: 'warning' },
   inquiry_replied: { icon: MessageSquare, tone: 'warning' },
   inquiry_followup: { icon: MessageSquare, tone: 'warning' },
+  pii_reveal_requested: { icon: EyeOff, tone: 'warning' },
+  pii_reveal_decided: { icon: EyeOff, tone: 'warning' },
 }
 
 export function NotificationBell() {
@@ -29,7 +32,7 @@ export function NotificationBell() {
   // 패널은 body에 그린다. 사이드바 안에 두면 스크롤 영역에 잘리고 본문 틀에 가려진다
   const panelRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
-  const { data, isError } = useNotifications()
+  const { data, isError, error } = useNotifications()
   const markRead = useMarkNotificationRead()
   const markAllRead = useMarkAllNotificationsRead()
   const remove = useDeleteNotification()
@@ -91,7 +94,7 @@ export function NotificationBell() {
             </button>
           </div>
           {isError && (
-            <p className="ds-notify__empty" role="alert">알림을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.</p>
+            <p className="ds-notify__empty" role="alert">알림을 불러오지 못했습니다. {errorCause(error)}</p>
           )}
           {!isError && items.length === 0 && <p className="ds-notify__empty">새 알림이 없습니다.</p>}
           <ul className="ds-notify__list">

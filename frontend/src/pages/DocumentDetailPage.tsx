@@ -79,10 +79,9 @@ export default function DocumentDetailPage() {
   const { data: doc, isLoading, isError, error: docError } = useDocument(id)
   // 검토 대기나 실패 화면에서 "?tab=quality"처럼 열 탭을 지정해 들어올 수 있다
   const [searchParams] = useSearchParams()
-  const [activeTab, setActiveTab] = useState<TabKey>(() => {
-    const requested = searchParams.get('tab')
-    return TABS.find((tab) => tab.key === requested)?.key ?? 'original'
-  })
+  const requestedTab = searchParams.get('tab')
+  const initialTab: TabKey = TABS.find((tab) => tab.key === requestedTab)?.key ?? 'original'
+  const [activeTab, setActiveTab] = useState<TabKey>(initialTab)
   // 품질 탭의 "너무 짧은/큰 청크" 경고를 클릭했을 때 청크 탭으로 이동만 하는 게
   // 아니라 실제 문제 청크로 스크롤하기 위한 목표 id 목록.
   const [highlightChunkIds, setHighlightChunkIds] = useState<string[] | null>(null)
@@ -143,9 +142,10 @@ export default function DocumentDetailPage() {
   const [showJson, setShowJson] = useState(false)
   const isPdfDoc = doc?.original_filename?.toLowerCase().endsWith('.pdf') ?? false
 
-  // Reset per-document state when document ID changes
+  // 문서가 바뀌면 문서별 상태를 비운다. 이 효과는 처음 열 때도 돌아서, 예전에는 "?tab=history"처럼 주소로 고른
+  // 탭을 곧바로 원문 대조로 덮어썼다(검토 대기, 실패, 열람 요청 화면의 링크가 탭을 못 열던 원인, 2026-12-03).
   useEffect(() => {
-    setActiveTab('original')
+    setActiveTab(initialTab)
     setEditedContent('')
     setEditBaseline(null)
     setReviewTextOverride(null)
@@ -154,7 +154,7 @@ export default function DocumentDetailPage() {
     setOriginalReturn(null)
     setShowJson(false)
     setTagInput('')
-  }, [id])
+  }, [id, initialTab])
 
   useEffect(() => {
     if (activeTab === 'edit' && content && editBaseline === null) {

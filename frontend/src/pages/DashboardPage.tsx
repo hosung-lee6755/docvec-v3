@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   FolderPlus, Upload, FileText, History, FolderOpen, Search, MessageSquare,
@@ -40,36 +39,18 @@ interface SummaryStat {
   tone?: StatTone
 }
 
+const STATS_POLL_MS = 10000
+const STATS_RETRY_MS = 30000
+
 export default function DashboardPage() {
   const navigate = useNavigate()
   const user = useAuthStore((s) => s.user)
-  const [isPageVisible, setIsPageVisible] = useState(!document.hidden)
-  const [errorCount, setErrorCount] = useState(0)
-
-  useEffect(() => {
-    const handleVisibilityChange = () => {
-      setIsPageVisible(!document.hidden)
-    }
-    document.addEventListener('visibilitychange', handleVisibilityChange)
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange)
-  }, [])
-
-  // Calculate refetch interval: pause when tab hidden, back off on errors
-  const baseInterval = 10000
-  const refetchInterval = isPageVisible
-    ? errorCount > 2 ? false : errorCount > 0 ? 30000 : baseInterval
-    : false // Pause when tab is hidden
-
-  const { data, isLoading, isError, error, refetch } = useDocumentStats(refetchInterval)
-
-  // Track error count for backoff
-  useEffect(() => {
-    if (isError) {
-      setErrorCount((prev) => Math.min(prev + 1, 3))
-    } else if (!isLoading) {
-      setErrorCount(0)
-    }
-  }, [isError, isLoading])
+  // 실패하면 30초 간격으로 늦추되 멈추지는 않는다. 예전에는 실패가 쌓이면 멈추게 하려던 계산이 실패 횟수를 1까지만 세어
+  // 의도대로 돌지 않았고, 멈췄다면 일시 장애가 끝난 뒤에도 실패 안내가 계속 남았을 것이다(2026-12-03).
+  // 탭이 가려지면 TanStack Query가 주기 조회를 쉬고, 다시 보이면 곧바로 새로 받는다.
+  const { data, isLoading, isError, error, refetch } = useDocumentStats((query) =>
+    query.state.fetchFailureCount > 0 ? STATS_RETRY_MS : STATS_POLL_MS,
+  )
   // limit=10으로 최근 문서 10건만 가져와 클라이언트에서 필터링하면, 처리중인
   // 문서가 10건보다 많거나 최근 10건 밖에 있을 때 위젯에서 누락됐다(2026-07-30,
   // "처리중인 작업 10건이라고 표기됨"). 서버에서 11개 processing 상태를 직접

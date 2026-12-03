@@ -379,6 +379,21 @@ describe('DocumentDetailPage', () => {
     expect(vi.mocked(useDocumentRunsModule.useDocumentQuality)).toHaveBeenCalled()
   })
 
+  it('opens the tab named in the address instead of the original comparison', () => {
+    mockHook(useDocumentsModule.useDocument, {
+      data: createMockDocument({ status: 'INDEXED' }),
+      isLoading: false,
+      isError: false,
+    })
+    mockHook(useDocumentRunsModule.useDocumentRuns, {
+      data: { runs: [] },
+    })
+
+    renderPage('/documents/test-doc?tab=history')
+
+    expect(screen.getByRole('tab', { name: /처리 이력/ })).toHaveAttribute('aria-selected', 'true')
+  })
+
   it('has tabs for navigation when INDEXED', () => {
     mockHook(useDocumentsModule.useDocument, {
       data: createMockDocument({ status: 'INDEXED' }),

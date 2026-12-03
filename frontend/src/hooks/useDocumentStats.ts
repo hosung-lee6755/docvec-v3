@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import type { Query } from '@tanstack/react-query'
 import { apiClient } from '../lib/apiClient'
 
 /** /stats: 사용자에게 보이는 문서 전체의 상태별 건수. 대시보드와 문서 화면 요약 띠가 같이 쓴다. */
@@ -29,7 +30,9 @@ export async function fetchDocumentStats(projectId?: string): Promise<DocumentSt
  * 프로젝트 문서 화면은 projectId 를 주어 목록과 같은 프로젝트 문서만 센다. 주지 않으면 모든 프로젝트를 세어
  * "전체 70" 옆 목록이 26건으로 서로 달랐다(2026-11-26).
  */
-export function useDocumentStats(refetchInterval: number | false = STATS_REFRESH_MS, projectId?: string) {
+export type StatsRefetchInterval = number | false | ((query: Query<DocumentStats>) => number | false)
+
+export function useDocumentStats(refetchInterval: StatsRefetchInterval = STATS_REFRESH_MS, projectId?: string) {
   return useQuery({
     queryKey: projectId ? [...DOCUMENT_STATS_QUERY_KEY, 'project', projectId] : DOCUMENT_STATS_QUERY_KEY,
     queryFn: () => fetchDocumentStats(projectId),

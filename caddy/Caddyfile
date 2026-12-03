@@ -63,6 +63,9 @@
 		# 서명은 MINIO_PUBLIC_ENDPOINT 호스트로 계산되어 있으니 MinIO 로 보낼 때 Host 를 그 값으로 되돌린다.
 		reverse_proxy objectstore:8333 {
 			header_up Host {$MINIO_PUBLIC_ENDPOINT}
+			# SeaweedFS 는 MinIO 와 달리 X-Forwarded-Host 가 있으면 그 값으로 서명을 검증한다. Caddy 가 기본으로 넣는
+			# 이 헤더는 브라우저가 접속한 주소(내부 IP, 외부 IP:4443 등)라 서명 호스트와 달라 403 이 났다(2026-12-03).
+			header_up X-Forwarded-Host {$MINIO_PUBLIC_ENDPOINT}
 		}
 	}
 
