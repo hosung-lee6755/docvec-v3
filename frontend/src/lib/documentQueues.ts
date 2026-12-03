@@ -4,7 +4,7 @@ import type { FailureQueueItem, ReviewReason } from '../hooks/useDocumentQueues'
 
 export const REVIEW_REASON_LABELS: Record<ReviewReason, string> = {
   quality: '품질 경고',
-  pii: '개인정보 승인 대기',
+  pii: '개인정보 조치 결정 대기',
   unknown: '사유 미기록',
 }
 

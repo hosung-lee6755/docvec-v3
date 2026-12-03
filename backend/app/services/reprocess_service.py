@@ -98,11 +98,15 @@ class ReprocessImpact:
 
 async def compute_reprocess_impact(
     db: AsyncSession, doc: Document, start_block: WorkflowBlockInstance, reason: str | None = None,
-    parent_run: WorkflowRun | None = None,
+    parent_run: WorkflowRun | None = None, allow_paused: bool = False,
 ) -> ReprocessImpact:
     """재처리 영향도 계산 — WorkflowRun을 만들거나 커밋하지 않는다. 미리보기 전용
     `GET .../reprocess/impact`와 실제 실행하는 `start_partial_reprocess` 양쪽에서
-    재사용해, 영향도 계산 로직이 두 곳에서 갈라지지 않게 한다."""
+    재사용해, 영향도 계산 로직이 두 곳에서 갈라지지 않게 한다.
+
+    allow_paused=True 면 검토 대기(WAITING_REVIEW)에 멈춘 실행도 기준으로 쓸 수 있다. 멈춘 실행은 도는
+    블록이 없어 경합이 없다. 민감정보 결정 반영(services/pii_decision.py)이 그 실행을 대신할 때만 쓴다."""
+    finished = ("COMPLETED", "FAILED", "WAITING_REVIEW") if allow_paused else ("COMPLETED", "FAILED")
     if not doc.active_run_id:
         raise ReprocessError("이 문서는 아직 워크플로우로 처리된 적이 없어 이 기능을 사용할 수 없습니다.")
     active_run = await db.get(WorkflowRun, doc.active_run_id)
@@ -112,11 +116,11 @@ async def compute_reprocess_impact(
     # 문서의 최신 run(active)이 아직 도는 중이면 새 run 과 경합하므로 똑같이 막는다.
     if parent_run is None:
         parent_run = active_run
-    elif active_run.status not in ("COMPLETED", "FAILED"):
+    elif active_run.status not in finished:
         raise ReprocessError(
             "문서의 최신 실행이 아직 완료되지 않았습니다(백그라운드 후속 처리 중). 잠시 후 다시 시도하세요."
         )
-    if parent_run.status not in ("COMPLETED", "FAILED"):
+    if parent_run.status not in finished:
         # Document.status는 rag_store 블록이 직접 "INDEXED"로 세팅하는데, 그 시점에도
         # summarize/extract_keywords/output 등 같은 run의 후속 블록은 아직 백그라운드에서
         # 실행 중일 수 있다. 그 상태에서 재처리를 시작하면 새 run이 재실행하는 하류 블록이
@@ -214,8 +218,11 @@ async def resolve_reprocess_parent(
 async def start_partial_reprocess(
     db: AsyncSession, doc: Document, start_block: WorkflowBlockInstance, reason: str | None,
     timeout_overrides: dict[str, int] | None = None, parent_run: WorkflowRun | None = None,
+    supersede_review: bool = False,
 ) -> WorkflowRun:
-    computed = await compute_reprocess_impact(db, doc, start_block, reason=reason, parent_run=parent_run)
+    computed = await compute_reprocess_impact(
+        db, doc, start_block, reason=reason, parent_run=parent_run, allow_paused=supersede_review,
+    )
     parent_run = computed.parent_run
     misfit = await _workflow_misfit(db, doc, parent_run.version_id)
     if misfit:
@@ -245,6 +252,14 @@ async def start_partial_reprocess(
     )
     db.add(new_run)
     await db.flush()
+
+    # 검토 대기에 멈춘 실행을 대신하면 그 실행은 이어 가지 않으므로 취소로 닫는다.
+    # 남겨 두면 검토 대기 목록과 승인 단추가 낡은 실행을 가리킨다.
+    if supersede_review:
+        for run in {parent_run.id: parent_run, doc.active_run_id: await db.get(WorkflowRun, doc.active_run_id)}.values():
+            if run is not None and run.status == "WAITING_REVIEW":
+                run.status = "CANCELLED"
+                run.completed_at = datetime.utcnow()
 
     # 업로드 시 최초 run을 만들 때와 동일한 패턴(documents.py의 run_workflow) —
     # doc.active_run_id는 항상 "이 문서의 최신 run"을 가리켜야, 연속으로 재처리를

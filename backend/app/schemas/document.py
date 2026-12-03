@@ -551,10 +551,25 @@ class PiiDetectionItem(BaseModel):
     created_at: datetime
 
 
-class PiiDetectionsResponse(BaseModel):
+class PiiReflectFields(BaseModel):
+    """민감정보 결정을 문서에 반영하는 재처리(services/pii_decision.py)의 결과. 다시 처리할 필요가 없었으면 둘 다 없다."""
+    reflect_run_id: str | None = None
+    # 결정은 저장했지만 반영 재처리를 시작하지 못한 이유
+    reflect_error: str | None = None
+
+
+class PiiDecisionResponse(PiiDetectionItem, PiiReflectFields):
+    pass
+
+
+class PiiDetectionsResponse(PiiReflectFields):
     document_id: str
     run_id: str | None
     detections: list[PiiDetectionItem]
+    # 이 사용자가 적용 / 적용 안 함을 바꿀 수 있는지(문서 편집 권한)
+    can_decide: bool = False
+    # 앞서 바꾼 결정을 반영하는 처리가 도는 중이면 True. 그동안은 결정을 바꿀 수 없다
+    reflecting: bool = False
 
 
 class DocumentSummarySearchRequest(BaseModel):

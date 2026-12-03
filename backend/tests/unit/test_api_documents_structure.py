@@ -1,6 +1,6 @@
 """documents/structure.py 엔드포인트(정제/사전/PII/잡/콘텐츠/표) — 실제 Postgres(db_session)."""
 from datetime import datetime, timedelta
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from sqlalchemy import select
@@ -214,11 +214,78 @@ async def test_pii_approve_then_reject_flips_review_state(db_session):  # noqa: 
     user = owner_user()
 
     approved = await st.approve_pii_detection(doc.id, detection.id, db_session, user)
-    assert (str(approved.approved_by), approved.rejected) == (str(user.id), False)
-    assert approved.approved_at is not None
+    assert (str(approved["approved_by"]), approved["rejected"]) == (str(user.id), False)
+    assert approved["approved_at"] is not None
+    # 이미 가린 값을 적용으로 확정했으므로 다시 처리하지 않는다
+    assert (approved["reflect_run_id"], approved["reflect_error"]) == (None, None)
 
     rejected = await st.reject_pii_detection(doc.id, detection.id, db_session, user)
-    assert (rejected.rejected, rejected.approved_by, rejected.approved_at) == (True, None, None)
+    assert (rejected["rejected"], rejected["approved_by"], rejected["approved_at"]) == (True, None, None)
+    # 가림이 풀리므로 반영을 시도한다. 이 테스트 워크플로우에는 pii_detect 블록이 없어 이유만 돌려준다
+    assert rejected["reflect_run_id"] is None and rejected["reflect_error"]
+
+
+async def test_pii_decision_that_changes_masking_starts_a_reflect_reprocess(db_session):  # noqa: F811
+    doc, run = await doc_with_run(db_session, "s-pii-reflect")
+    first, second = await _pii(db_session, doc, run), await _pii(db_session, doc, run)
+    user = owner_user()
+    calls = []
+
+    async def fake_reflect(db, target):
+        calls.append(str(target.id))
+        return "new-run", None
+
+    with patch.object(st.pii_decision, "reflect_decisions", fake_reflect):
+        approved = await st.approve_all_pii_detections(doc.id, db_session, user)
+        rejected = await st.reject_all_pii_detections(
+            doc.id, db_session, user, st.PiiBulkReviewRequest(detection_ids=[first.id]),
+        )
+        approved_again = await st.approve_pii_detection(doc.id, first.id, db_session, user)
+
+    # 적용 확정은 가림 여부가 그대로라 반영하지 않고, 가림을 풀거나 되돌릴 때만 반영한다
+    assert approved["reflect_run_id"] is None and approved["reflecting"] is False
+    assert (rejected["reflect_run_id"], rejected["reflecting"]) == ("new-run", True)
+    assert approved_again["reflect_run_id"] == "new-run"
+    assert calls == [str(doc.id), str(doc.id)]
+    assert second.rejected is False
+
+
+async def test_pii_decision_applies_to_every_detection_of_the_same_value(db_session):  # noqa: F811
+    """재처리 때 결정은 값으로 이어지고 섞이면 가리는 쪽을 따른다. 한 곳만 바꾸면 반영 뒤 다시 가려지므로
+    같은 값은 함께 바꾼다(2026-12-03 실측: 같은 이름 세 곳 가운데 한 곳만 적용 안 함 → 다시 가려짐)."""
+    doc, run = await doc_with_run(db_session, "s-pii-same-value")
+    first = await _pii(db_session, doc, run, original="홍길동")
+    again = await _pii(db_session, doc, run, original="홍길동")
+    other = await _pii(db_session, doc, run, original="김철수")
+    user = owner_user()
+
+    with patch.object(st.pii_decision, "reflect_decisions", AsyncMock(return_value=("r", None))):
+        await st.reject_pii_detection(doc.id, first.id, db_session, user)
+        assert (first.rejected, again.rejected, other.rejected) == (True, True, False)
+
+        await st.approve_all_pii_detections(
+            doc.id, db_session, user, st.PiiBulkReviewRequest(detection_ids=[again.id]),
+        )
+    assert (first.rejected, again.rejected, other.rejected) == (False, False, False)
+    assert first.approved_by is not None and other.approved_by is None
+
+
+async def test_pii_decisions_wait_while_a_reflect_run_is_in_flight(db_session):  # noqa: F811
+    doc, run = await doc_with_run(db_session, "s-pii-reflecting")
+    detection = await _pii(db_session, doc, run)
+    run.status = "RUNNING"
+    await db_session.flush()
+
+    listed = await st.list_pii_detections(doc.id, db_session, owner_user())
+
+    assert (listed["reflecting"], listed["can_decide"]) == (True, True)
+    for call in (
+        st.reject_pii_detection(doc.id, detection.id, db_session, owner_user()),
+        st.reject_all_pii_detections(doc.id, db_session, owner_user()),
+    ):
+        err = await assert_http_error(call, 409)
+        assert "반영" in err.detail
+    assert detection.rejected is False
 
 
 async def test_pii_approve_reject_guards(db_session):  # noqa: F811

@@ -195,6 +195,47 @@ async def test_compute_reprocess_impact_still_blocks_running_parent_run():
 
 
 @pytest.mark.asyncio
+async def test_compute_reprocess_impact_accepts_a_paused_parent_only_when_asked():
+    run = _run(status="WAITING_REVIEW")
+    doc = _doc(active_run_id=run.id)
+    start_block = _block("pii_detect")
+    start_block.id = uuid4()
+
+    with pytest.raises(ReprocessError):
+        await compute_reprocess_impact(_impact_db(run), doc, start_block)
+    impact = await compute_reprocess_impact(_impact_db(run), doc, start_block, allow_paused=True)
+
+    assert impact.parent_run is run
+
+
+@pytest.mark.asyncio
+async def test_superseding_a_paused_run_cancels_it_and_starts_from_the_block():
+    """민감정보 결정 반영(services/pii_decision.py): 검토 대기에 멈춘 실행을 대신할 새 실행을 만들고,
+    멈춘 실행은 이어 가지 않으므로 취소로 닫는다."""
+    paused = _run(status="WAITING_REVIEW")
+    paused.skip_review = False
+    paused.collection_id = uuid4()
+    doc = _doc(active_run_id=paused.id)
+    start_block = _block("pii_detect")
+    start_block.id = uuid4()
+    impact = ReprocessImpact(parent_run=paused, upstream_blocks=[], parent_steps_by_block={}, impact={})
+    db = AsyncMock()
+    db.add = MagicMock()
+    db.get = AsyncMock(return_value=paused)
+
+    with patch("app.services.reprocess_service.compute_reprocess_impact", AsyncMock(return_value=impact)) as compute, \
+         patch("app.services.reprocess_service._workflow_misfit", AsyncMock(return_value=None)), \
+         patch("app.services.reprocess_service.current_dictionary_version", AsyncMock(return_value=1)), \
+         patch("app.pipeline.tasks.workflow.run_workflow_step") as step:
+        new_run = await start_partial_reprocess(db, doc, start_block, "반영", supersede_review=True)
+
+    assert compute.await_args.kwargs["allow_paused"] is True
+    assert paused.status == "CANCELLED" and paused.completed_at is not None
+    assert doc.active_run_id == new_run.id and doc.status == "MASKING"
+    step.apply_async.assert_called_once()
+
+
+@pytest.mark.asyncio
 async def test_start_partial_reprocess_carries_over_parent_skip_review():
     """새 run이 WorkflowRun.skip_review 컬럼 기본값(False)으로 조용히 되돌아가면
     "검토 없이 자동 진행"으로 업로드된 문서가 재처리할 때마다 예상 밖으로

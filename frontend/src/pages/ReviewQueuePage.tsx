@@ -116,7 +116,7 @@ export default function ReviewQueuePage() {
           <EmptyState
             icon={<CheckCircle2 size={28} aria-hidden="true" />}
             title={filter === 'all' ? '검토를 기다리는 문서가 없습니다' : `${REVIEW_REASON_LABELS[filter]} 문서가 없습니다`}
-            description="처리 중 품질 경고가 나거나 개인정보 승인이 필요하면 여기에 모입니다."
+            description="처리 중 품질 경고가 나거나 개인정보 조치 적용 여부를 정해야 하면 여기에 모입니다."
           />
         )}
         {visible.length > 0 && (
@@ -257,7 +257,7 @@ function ReviewReasons({ item }: { item: ReviewQueueItem }) {
       {hiddenWarnings > 0 && <span className="ds-cell-sub">외 경고 {hiddenWarnings}건</span>}
       {item.pii_pending_count > 0 && (
         <span className="ds-cell-sub">
-          개인정보 {item.pii_pending_count}건 승인 대기
+          개인정보 {item.pii_pending_count}건 조치 결정 대기
           {item.pii_entity_types.length > 0 && ` (${item.pii_entity_types.map((t) => PII_TYPE_LABELS[t] ?? t).join(', ')})`}
         </span>
       )}

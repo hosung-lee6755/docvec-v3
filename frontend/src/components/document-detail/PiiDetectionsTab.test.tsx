@@ -13,6 +13,7 @@ const detection = (id: string, extra: Record<string, unknown> = {}) => ({
 })
 
 let detections = [detection('d-1'), detection('d-2', { approved_by: 'u-1' })]
+let tabState = { can_decide: true, reflecting: false }
 
 vi.mock('../../store/authStore', () => ({
   useAuthStore: (select: (s: { user: { role: string } }) => unknown) => select({ user: { role } }),
@@ -35,7 +36,9 @@ const revealRequest = (extra: Partial<RevealRequest>): RevealRequest => ({
 vi.mock('../../hooks/useDocumentStructure', () => {
   const idle = { mutate: vi.fn(), isPending: false, isError: false }
   return {
-    usePiiDetections: () => ({ data: { document_id: 'doc-1', run_id: 'r-1', detections }, isLoading: false, isError: false }),
+    usePiiDetections: () => ({
+      data: { document_id: 'doc-1', run_id: 'r-1', detections, ...tabState }, isLoading: false, isError: false,
+    }),
     useApprovePii: () => idle,
     useRejectPii: () => idle,
     useRevealPii: () => idle,
@@ -50,6 +53,7 @@ describe('PiiDetectionsTab bulk actions', () => {
     revealStatus = { can_reveal: true, request: null }
     requestMutate.mockReset()
     detections = [detection('d-1'), detection('d-2', { approved_by: 'u-1' })]
+    tabState = { can_decide: true, reflecting: false }
     bulkMutate.mockReset()
     revealAllMutate.mockReset()
     vi.spyOn(window, 'confirm').mockReturnValue(true)
@@ -58,8 +62,8 @@ describe('PiiDetectionsTab bulk actions', () => {
   it('approves and releases every detection after confirmation', () => {
     render(<PiiDetectionsTab documentId="doc-1" />)
 
-    fireEvent.click(screen.getByRole('button', { name: '전체 승인' }))
-    fireEvent.click(screen.getByRole('button', { name: '전체 해제' }))
+    fireEvent.click(screen.getByRole('button', { name: '전체 적용' }))
+    fireEvent.click(screen.getByRole('button', { name: '전체 적용 안 함' }))
 
     expect(bulkMutate).toHaveBeenNthCalledWith(1, { documentId: 'doc-1', approve: true }, expect.anything())
     expect(bulkMutate).toHaveBeenNthCalledWith(2, { documentId: 'doc-1', approve: false }, expect.anything())
@@ -69,7 +73,7 @@ describe('PiiDetectionsTab bulk actions', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(false)
     render(<PiiDetectionsTab documentId="doc-1" />)
 
-    fireEvent.click(screen.getByRole('button', { name: '전체 승인' }))
+    fireEvent.click(screen.getByRole('button', { name: '전체 적용' }))
 
     expect(bulkMutate).not.toHaveBeenCalled()
   })
@@ -78,8 +82,8 @@ describe('PiiDetectionsTab bulk actions', () => {
     detections = [detection('d-1', { approved_by: 'u-1' })]
     render(<PiiDetectionsTab documentId="doc-1" />)
 
-    expect(screen.getByRole('button', { name: '전체 승인' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: '전체 해제' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: '전체 적용' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '전체 적용 안 함' })).toBeEnabled()
   })
 
   it('reveals every original at once and hides them all again', () => {
@@ -94,12 +98,38 @@ describe('PiiDetectionsTab bulk actions', () => {
     expect(screen.queryByText('010-1234-5678')).not.toBeInTheDocument()
   })
 
-  it('approves or releases only the checked detections', () => {
+  it('closes opened originals once every detection is left unapplied', () => {
+    revealAllMutate.mockImplementation((_vars, opts) => opts.onSuccess({ values: { 'd-1': '010-1234-5678' } }))
+    bulkMutate.mockImplementation((_vars, opts) => opts.onSuccess())
     render(<PiiDetectionsTab documentId="doc-1" />)
-    expect(screen.getByRole('button', { name: '선택 승인' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: '전체 원문 보기' }))
+    expect(screen.getByText('010-1234-5678')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '전체 적용 안 함' }))
+
+    expect(screen.queryByText('010-1234-5678')).not.toBeInTheDocument()
+  })
+
+  it('closes every opened original after a selected decision because same values change together', () => {
+    revealAllMutate.mockImplementation((_vars, opts) =>
+      opts.onSuccess({ values: { 'd-1': '010-1111-2222', 'd-2': '010-3333-4444' } }))
+    bulkMutate.mockImplementation((_vars, opts) => opts.onSuccess())
+    render(<PiiDetectionsTab documentId="doc-1" />)
+    fireEvent.click(screen.getByRole('button', { name: '전체 원문 보기' }))
 
     fireEvent.click(screen.getAllByRole('checkbox')[1])
-    fireEvent.click(screen.getByRole('button', { name: '선택 승인' }))
+    fireEvent.click(screen.getByRole('button', { name: '선택 적용 안 함' }))
+
+    expect(screen.queryByText('010-1111-2222')).not.toBeInTheDocument()
+    expect(screen.queryByText('010-3333-4444')).not.toBeInTheDocument()
+  })
+
+  it('approves or releases only the checked detections', () => {
+    render(<PiiDetectionsTab documentId="doc-1" />)
+    expect(screen.getByRole('button', { name: '선택 적용' })).toBeDisabled()
+
+    fireEvent.click(screen.getAllByRole('checkbox')[1])
+    fireEvent.click(screen.getByRole('button', { name: '선택 적용' }))
 
     expect(bulkMutate).toHaveBeenCalledWith(
       { documentId: 'doc-1', approve: true, detectionIds: ['d-1'] }, expect.anything(),
@@ -110,7 +140,7 @@ describe('PiiDetectionsTab bulk actions', () => {
     render(<PiiDetectionsTab documentId="doc-1" />)
 
     fireEvent.click(screen.getByRole('checkbox', { name: '민감정보 전체 선택' }))
-    fireEvent.click(screen.getByRole('button', { name: '선택 해제' }))
+    fireEvent.click(screen.getByRole('button', { name: '선택 적용 안 함' }))
 
     expect(bulkMutate).toHaveBeenCalledWith(
       { documentId: 'doc-1', approve: false, detectionIds: ['d-1', 'd-2'] }, expect.anything(),
@@ -124,7 +154,6 @@ describe('PiiDetectionsTab bulk actions', () => {
 
     expect(screen.queryByRole('button', { name: '전체 원문 보기' })).not.toBeInTheDocument()
     expect(screen.queryByRole('columnheader', { name: '원문' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '전체 승인' })).toBeInTheDocument()
     const submit = screen.getByRole('button', { name: '원문 열람 요청' })
     expect(submit).toBeDisabled()
 
@@ -134,6 +163,28 @@ describe('PiiDetectionsTab bulk actions', () => {
     expect(requestMutate).toHaveBeenCalledWith(
       { documentId: 'doc-1', reason: '고객 연락처 확인이 필요합니다' }, expect.anything(),
     )
+  })
+
+  it('shows decisions without decision controls to users who cannot edit the document', () => {
+    role = 'viewer'
+    tabState = { can_decide: false, reflecting: false }
+    revealStatus = { can_reveal: false, request: null }
+    render(<PiiDetectionsTab documentId="doc-1" />)
+
+    expect(screen.queryByRole('button', { name: '전체 적용' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '적용 안 함' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(screen.getByText('결정 전')).toBeInTheDocument()
+    expect(screen.getByText('적용됨')).toBeInTheDocument()
+  })
+
+  it('locks decisions while an earlier decision is being reflected', () => {
+    tabState = { can_decide: true, reflecting: true }
+    render(<PiiDetectionsTab documentId="doc-1" />)
+
+    expect(screen.getByRole('status')).toHaveTextContent('반영하는 중입니다')
+    expect(screen.getByRole('button', { name: '전체 적용 안 함' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '적용' })).toBeDisabled()
   })
 
   it('tells the requester that the request is waiting for approval', () => {

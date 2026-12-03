@@ -18,10 +18,12 @@ from app.schemas.document import (
     DictionaryExclusionsResponse,
     DocumentContentResponse,
     DocumentTablesResponse,
+    PiiDecisionResponse,
     PiiDetectionItem,
     PiiDetectionsResponse,
 )
 from app.schemas.processing_job import ProcessingJobListResponse
+from app.services import pii_decision
 from app.services.audit import log_audit
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -286,68 +288,69 @@ async def list_pii_detections(
                 .order_by(PiiDetection.created_at.asc())
             )
         ).all()
-    return {"document_id": str(document_id), "run_id": run_id, "detections": detections}
+    return {
+        "document_id": str(document_id), "run_id": run_id, "detections": detections,
+        "can_decide": await pii_decision.can_decide(db, doc, current_user),
+        "reflecting": await pii_decision.is_reflecting(db, doc),
+    }
 
 
-@router.post("/{document_id}/pii/{detection_id}/approve", response_model=PiiDetectionItem)
+async def _decide_one(
+    db: AsyncSession, document_id: UUID, detection_id: UUID, current_user: User, approve: bool,
+) -> dict:
+    """탐지 하나에 조치를 적용(approve=True)하거나 적용하지 않기로 하고, 가림 여부가 바뀌면 바로 반영한다."""
+    from app.db.models.pii_detection import PiiDetection
+
+    doc = await db.scalar(select(Document).where(Document.id == document_id))
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    await check_document_access(db, doc, current_user, min_role="editor")
+
+    detection = await db.scalar(
+        select(PiiDetection).where(
+            PiiDetection.id == detection_id, PiiDetection.document_id == document_id
+        )
+    )
+    if not detection:
+        raise HTTPException(status_code=404, detail="PII detection not found")
+    await pii_decision.ensure_not_reflecting(db, doc)
+
+    # 같은 값이 다른 곳에서도 잡혔으면 함께 바꾼다(값 단위 결정, services/pii_decision.with_same_values)
+    run_rows = (await db.scalars(select(PiiDetection).where(PiiDetection.run_id == detection.run_id))).all()
+    targets = pii_decision.with_same_values(list(run_rows), [detection])
+    changes_masking = any(d.rejected == approve for d in targets)
+    now = datetime.utcnow()
+    for target in targets:
+        target.approved_by = current_user.id if approve else None
+        target.approved_at = now if approve else None
+        target.rejected = not approve
+    await db.commit()
+    await db.refresh(detection)
+    item = PiiDetectionItem.model_validate(detection, from_attributes=True).model_dump()
+    reflect_run_id, reflect_error = (
+        await pii_decision.reflect_decisions(db, doc) if changes_masking else (None, None)
+    )
+    return {**item, "reflect_run_id": reflect_run_id, "reflect_error": reflect_error}
+
+
+@router.post("/{document_id}/pii/{detection_id}/approve", response_model=PiiDecisionResponse)
 async def approve_pii_detection(
     document_id: UUID,
     detection_id: UUID,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-
-    from app.db.models.pii_detection import PiiDetection
-
-    doc = await db.scalar(select(Document).where(Document.id == document_id))
-    if not doc:
-        raise HTTPException(status_code=404, detail="Document not found")
-    await check_document_access(db, doc, current_user, min_role="editor")
-
-    detection = await db.scalar(
-        select(PiiDetection).where(
-            PiiDetection.id == detection_id, PiiDetection.document_id == document_id
-        )
-    )
-    if not detection:
-        raise HTTPException(status_code=404, detail="PII detection not found")
-
-    detection.approved_by = current_user.id
-    detection.approved_at = datetime.utcnow()
-    detection.rejected = False
-    await db.commit()
-    await db.refresh(detection)
-    return detection
+    return await _decide_one(db, document_id, detection_id, current_user, approve=True)
 
 
-@router.post("/{document_id}/pii/{detection_id}/reject", response_model=PiiDetectionItem)
+@router.post("/{document_id}/pii/{detection_id}/reject", response_model=PiiDecisionResponse)
 async def reject_pii_detection(
     document_id: UUID,
     detection_id: UUID,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    from app.db.models.pii_detection import PiiDetection
-
-    doc = await db.scalar(select(Document).where(Document.id == document_id))
-    if not doc:
-        raise HTTPException(status_code=404, detail="Document not found")
-    await check_document_access(db, doc, current_user, min_role="editor")
-
-    detection = await db.scalar(
-        select(PiiDetection).where(
-            PiiDetection.id == detection_id, PiiDetection.document_id == document_id
-        )
-    )
-    if not detection:
-        raise HTTPException(status_code=404, detail="PII detection not found")
-
-    detection.rejected = True
-    detection.approved_by = None
-    detection.approved_at = None
-    await db.commit()
-    await db.refresh(detection)
-    return detection
+    return await _decide_one(db, document_id, detection_id, current_user, approve=False)
 
 
 async def _tab_pii_detections(db: AsyncSession, doc: Document) -> tuple[str | None, list]:
@@ -377,6 +380,7 @@ async def _bulk_review_pii(
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
     await check_document_access(db, doc, current_user, min_role="editor")
+    await pii_decision.ensure_not_reflecting(db, doc)
 
     run_id, detections = await _tab_pii_detections(db, doc)
     targets = detections
@@ -385,6 +389,8 @@ async def _bulk_review_pii(
         targets = [d for d in detections if str(d.id) in wanted]
         if len(targets) != len(wanted):
             raise HTTPException(status_code=404, detail="PII detection not found")
+        targets = pii_decision.with_same_values(detections, targets)
+    changes_masking = any(d.rejected == approve for d in targets)
     now = datetime.utcnow()
     for detection in targets:
         detection.approved_by = current_user.id if approve else None
@@ -397,7 +403,15 @@ async def _bulk_review_pii(
     await db.commit()
     for detection in detections:
         await db.refresh(detection)
-    return {"document_id": str(document_id), "run_id": run_id, "detections": detections}
+    items = [PiiDetectionItem.model_validate(d, from_attributes=True) for d in detections]
+    reflect_run_id, reflect_error = (
+        await pii_decision.reflect_decisions(db, doc) if changes_masking else (None, None)
+    )
+    return {
+        "document_id": str(document_id), "run_id": run_id, "detections": items,
+        "can_decide": True, "reflecting": reflect_run_id is not None,
+        "reflect_run_id": reflect_run_id, "reflect_error": reflect_error,
+    }
 
 
 @router.post("/{document_id}/pii/approve-all", response_model=PiiDetectionsResponse)

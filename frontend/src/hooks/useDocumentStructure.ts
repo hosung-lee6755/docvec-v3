@@ -228,11 +228,24 @@ export interface PiiDetectionItem {
   created_at: string
 }
 
-export interface PiiDetectionsResult {
+/** 결정이 가림 여부를 바꾸면 서버가 문서를 민감정보 단계부터 다시 처리한다(2026-12-03). 그 결과. */
+export interface PiiReflectResult {
+  reflect_run_id?: string | null
+  // 결정은 저장했지만 다시 처리를 시작하지 못한 이유
+  reflect_error?: string | null
+}
+
+export interface PiiDetectionsResult extends PiiReflectResult {
   document_id: string
   run_id: string | null
   detections: PiiDetectionItem[]
+  // 문서 편집 권한이 있어 적용 / 적용 안 함을 바꿀 수 있는지
+  can_decide?: boolean
+  // 앞서 바꾼 결정을 반영하는 처리가 도는 중인지. 그동안은 결정을 바꿀 수 없다
+  reflecting?: boolean
 }
+
+const REFLECT_POLL_MS = 3_000
 
 export function usePiiDetections(documentId: string, enabled = true) {
   return useQuery<PiiDetectionsResult>({
@@ -242,36 +255,37 @@ export function usePiiDetections(documentId: string, enabled = true) {
       return data
     },
     enabled: enabled && !!documentId,
+    // 반영이 끝나면 새 탐지 목록과 결정 단추가 돌아오도록 그동안만 다시 읽는다
+    refetchInterval: (query) => (query.state.data?.reflecting ? REFLECT_POLL_MS : false),
+  })
+}
+
+// 다시 처리가 시작되면 문서 상태와 청크 같은 다른 탭도 바뀌므로 문서 쪽 데이터를 모두 다시 읽는다
+function refreshAfterDecision(queryClient: ReturnType<typeof useQueryClient>, documentId: string) {
+  queryClient.invalidateQueries({ queryKey: ['documents', documentId] })
+}
+
+function useDecidePii(action: 'approve' | 'reject') {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: async ({ documentId, detectionId }: { documentId: string; detectionId: string }) => {
+      const { data } = await apiClient.post(`/documents/${documentId}/pii/${detectionId}/${action}`)
+      return data as PiiDetectionItem & PiiReflectResult
+    },
+    onSuccess: (_data, { documentId }) => refreshAfterDecision(queryClient, documentId),
   })
 }
 
 export function useApprovePii() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async ({ documentId, detectionId }: { documentId: string; detectionId: string }) => {
-      const { data } = await apiClient.post(`/documents/${documentId}/pii/${detectionId}/approve`)
-      return data as PiiDetectionItem
-    },
-    onSuccess: (_data, { documentId }) => {
-      queryClient.invalidateQueries({ queryKey: ['documents', documentId, 'pii'] })
-    },
-  })
+  return useDecidePii('approve')
 }
 
 export function useRejectPii() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: async ({ documentId, detectionId }: { documentId: string; detectionId: string }) => {
-      const { data } = await apiClient.post(`/documents/${documentId}/pii/${detectionId}/reject`)
-      return data as PiiDetectionItem
-    },
-    onSuccess: (_data, { documentId }) => {
-      queryClient.invalidateQueries({ queryKey: ['documents', documentId, 'pii'] })
-    },
-  })
+  return useDecidePii('reject')
 }
 
-/** 민감정보 탭의 탐지를 승인(approve=true)하거나 해제한다. detectionIds를 주면 고른 탐지만, 없으면 전체를 바꾼다. */
+/** 민감정보 탭의 탐지에 조치를 적용(approve=true)하거나 적용하지 않는다. detectionIds를 주면 고른 탐지만, 없으면 전체를 바꾼다.
+ * 가림 여부가 바뀌면 서버가 바로 다시 처리해 본문과 검색 데이터에 반영한다. */
 export function useBulkReviewPii() {
   const queryClient = useQueryClient()
   return useMutation({
@@ -286,6 +300,7 @@ export function useBulkReviewPii() {
     },
     onSuccess: (data, { documentId }) => {
       queryClient.setQueryData(['documents', documentId, 'pii'], data)
+      if (data.reflect_run_id) refreshAfterDecision(queryClient, documentId)
     },
   })
 }
