@@ -46,4 +46,6 @@ class GoldenEvalRun(Base):
     # 답변까지 평가한 실행인지와, 기대 사실이 있는 질의의 사실 적중률 평균(2026-11-16)
     with_answers: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     mean_fact_recall: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # 답 없음 질의(기대 문서 없음) 가운데 답을 거절한 비율. 답변까지 평가한 실행에만 있다(2026-12-02)
+    mean_abstain_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=datetime.utcnow)

@@ -149,7 +149,7 @@ async def world(db_session):  # noqa: F811
         patch.object(golden_api, "enqueue_run"),
         patch("app.core.rate_limit.enforce_user_rate_limit"),
     ):
-        yield SimpleNamespace(db=db, users=users, docs=docs, names=names, col=col, conf_col=conf_col)
+        yield SimpleNamespace(db=db, users=users, docs=docs, names=names, col=col, conf_col=conf_col, project=project)
 
 
 def _keys(world, doc_ids) -> set[str]:
@@ -391,3 +391,25 @@ async def test_mcp_scope_and_collection_listing(world, who):
     if who == "outsider":
         with pytest.raises(ToolError):
             await search_documents(ctx, SearchArgs(query="q", collection_id=world.col.id))
+
+
+@_per_user()
+async def test_chat_chunk_retrieval_with_postfilter_shows_the_same_documents(world, who):
+    """B안(2026-12-02): 벡터 DB에는 권한 조건 없이 묻고 Postgres로만 거른다. 결과 집합은 사전 필터와 같아야 한다."""
+    uid = str(world.users[who].id)
+    with patch.object(settings, "acl_filter_mode", "postfilter"):
+        chunks = await world.db.run_sync(
+            lambda s: chat_task._retrieve_chunks(s, uid, "q", None, None, limit=50)
+        )
+    assert _keys(world, [c["document_id"] for c in chunks]) == EXPECTED[who]
+
+
+@_per_user()
+async def test_postfilter_scoped_to_a_project_keeps_the_same_documents(world, who):
+    uid = str(world.users[who].id)
+    project_id = str(world.project.id)
+    with patch.object(settings, "acl_filter_mode", "prefilter"):
+        before = await world.db.run_sync(lambda s: chat_task._retrieve_chunks(s, uid, "q", None, project_id, limit=50))
+    with patch.object(settings, "acl_filter_mode", "postfilter"):
+        after = await world.db.run_sync(lambda s: chat_task._retrieve_chunks(s, uid, "q", None, project_id, limit=50))
+    assert _keys(world, [c["document_id"] for c in after]) == _keys(world, [c["document_id"] for c in before])

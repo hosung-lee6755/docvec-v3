@@ -80,7 +80,7 @@ def _grid_to_html(rows: list[list[str]], spans: list[dict]) -> str:
 
 
 def _hwp_to_html(raw: bytes) -> str:
-    """구형 HWP를 문단과 표 순서대로 다시 그린다. 본문 추출(hwp_adapter)과 같은 pyhwp XML 모델을 읽는다.
+    """구형 HWP를 문단과 표 순서대로 다시 그린다. 본문 추출(hwp_adapter)과 같은 XML 모델(hwp5_reader)을 읽는다.
 
     예전에는 pyhwp의 hwp5html XSLT를 썼다. H2Orestart가 열지 못한 HWP(scandif 항만수요예측 보고서들)에서
     이 변환이 10~17분 걸렸고, 추출 일꾼이 하나라 뒤 문서들이 그동안 '검증중'에 머물렀다(2026-11-25).
@@ -88,18 +88,14 @@ def _hwp_to_html(raw: bytes) -> str:
     재구성 미리보기이고, 쪽 맞춤은 추출 블록과 글이 같아 오히려 잘 맞는다."""
     import html as html_mod
 
-    from hwp5.xmlmodel import Hwp5File
-
-    from app.core.safe_xml import parse_xml_bytes
     from app.pipeline.adapters.hwp5_structure import hwp_table_grid
-    from app.pipeline.adapters.hwp_adapter import _hwp_cell_text, _hwp_collect_text
+    from app.pipeline.adapters.hwp_adapter import _hwp_cell_text, _hwp_collect_text, read_hwp_tree
 
     with tempfile.NamedTemporaryFile(suffix=".hwp", delete=False) as tmp:
         tmp.write(raw)
         tmp_path = Path(tmp.name)
     try:
-        buf = io.BytesIO()
-        Hwp5File(str(tmp_path)).xmlevents(embedbin=False).dump(buf, xml_declaration=True)
+        root = read_hwp_tree(tmp_path)
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -126,7 +122,6 @@ def _hwp_to_html(raw: bytes) -> str:
         for child in elem:
             walk(child)
 
-    root = parse_xml_bytes(buf.getvalue())
     body = root.find("BodyText")
     if body is not None:
         walk(body)

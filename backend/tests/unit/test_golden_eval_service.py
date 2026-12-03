@@ -337,3 +337,72 @@ def test_run_without_answers_does_not_generate_even_when_facts_exist(world):
     world.db.refresh(run)
     task.apply.assert_not_called()
     assert "fact_recall" not in run.results[0] and run.mean_fact_recall is None
+
+
+# ------------------------------------------------------------------ 답 없음 질문(2026-12-02)
+
+def test_query_without_expected_documents_is_unanswerable_and_has_no_search_scores():
+    out = ge.score_query([], ["a", "b"], {})
+
+    assert out["unanswerable"] is True
+    assert out["hit"] is None and out["recall"] is None and out["reciprocal_rank"] is None
+
+
+def test_summarize_leaves_unanswerable_queries_out_of_search_means():
+    results = [
+        {"precision": 1.0, "recall": 1.0, "hit": True, "reciprocal_rank": 1.0},
+        {**ge.score_query([], ["x"], {})},
+    ]
+
+    assert ge.summarize(results)["mean_hit_rate"] == 1.0
+
+
+def test_answer_without_citation_marks_counts_as_abstained():
+    assert ge.score_abstention("발췌문에서 재택근무 절차를 찾을 수 없습니다.")["abstained"] is True
+    assert ge.score_abstention("주 40시간입니다[1].")["abstained"] is False
+    assert ge.score_abstention(None)["abstained"] is None
+
+
+def test_mean_abstain_rate_uses_only_unanswerable_queries_with_answers():
+    results = [
+        {"unanswerable": True, "abstained": True},
+        {"unanswerable": True, "abstained": False},
+        {"unanswerable": True},  # 답을 만들지 않은 실행
+        {"hit": True, "abstained": False},
+    ]
+
+    assert ge.mean_abstain_rate(results) == 0.5
+    assert ge.mean_abstain_rate([{"hit": True}]) is None
+
+
+def test_regression_compare_skips_unanswerable_rows():
+    baseline = SimpleNamespace(id=uuid4(), results=[_row("a", True), {**ge.score_query([], [], {}), "golden_query_id": "u", "query": "u"}])
+    current = [_row("a", True), {**ge.score_query([], [], {}), "golden_query_id": "u", "query": "u"}]
+
+    out = ge.compare_with_baseline(baseline, {}, current, 0.05)
+
+    assert out["is_regression"] is False
+    assert out["detail"]["metrics"]["mean_hit_rate"]["current"] == 1.0
+
+
+def test_run_with_answers_asks_unanswerable_queries_and_counts_refusals(world, session_factory):
+    unanswerable = GoldenQuery(
+        collection_id=str(world.coll.id), query="사내 대출 한도는?", expected_document_ids=[],
+        created_by=str(world.owner.id),
+    )
+    world.db.add(unanswerable)
+    world.db.commit()
+    run = ge.new_run(str(world.coll.id), str(world.owner.id), 5, "manual", with_answers=True)
+    world.db.add(run)
+    world.db.commit()
+
+    with patch("app.pipeline.tasks.chat.generate_answer", _fake_generate_answer(session_factory, "문서에서 찾지 못했습니다.")):
+        _evaluate(world, run, [{"document_id": str(world.v2.id), "evidence": {"scores": {"rerank": 0.42}}}])
+
+    world.db.refresh(run)
+    rows = {r["query"]: r for r in run.results}
+    row = rows["사내 대출 한도는?"]
+    assert row["unanswerable"] is True and row["abstained"] is True and row["hit"] is None
+    assert row["top_rerank_score"] == 0.42
+    assert run.mean_abstain_rate == 1.0
+    assert run.mean_hit_rate == 1.0  # 답 없음 질의는 검색 평균에 들어가지 않는다

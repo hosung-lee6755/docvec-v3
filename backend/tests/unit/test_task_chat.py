@@ -648,6 +648,8 @@ def test_generate_answer_happy_path_persists_answer_citations_and_cache(chat_env
         "index": 1, "document_id": "d1", "collection_id": "c1", "collection_name": "Coll",
         "filename": "a.pdf", "page_number": 2, "text": "본문 발췌", "evidence": None, "chunk_id": None,
         "section_path": None, "page_end": None,
+        # "정답입니다"는 발췌문과 겹치는 구절이 없다(V1)
+        "quote_check": {"status": "unverified", "quote": None, "start": None, "end": None},
     }]
     cache_args = chat_env.redis.setex.call_args_list[-1].args
     assert cache_args[0].startswith("rag_answer:v2:qwen2.5-3b:")
@@ -827,8 +829,9 @@ def test_generate_answer_keeps_first_answer_when_broadening_finds_nothing(chat_e
     db.close()
 
 
-def test_generate_answer_skips_reflection_when_nothing_retrieved(chat_env):
-    _conv, msg = chat_env.build()
+def test_generate_answer_skips_reflection_when_nothing_retrieved(chat_env, world):
+    # 거절 기준을 끈 컬렉션(0)에서는 근거 없이도 답을 만들되 근거 검증은 건너뛴다
+    _conv, msg = chat_env.build(collection=_with_floor(world, 0.0))
     provider = ScriptedProvider()
 
     chat_env.run(msg.id, provider, retrieve=MagicMock(return_value=[]))
@@ -1154,4 +1157,92 @@ def test_generate_answer_does_not_cache_an_answer_that_failed_the_grounding_chec
     stored, db = chat_env.reload(msg.id)
     assert stored.status == "DONE"
     assert not [c for c in chat_env.redis.setex.call_args_list if c.args[0].startswith("rag_answer:")]
+    db.close()
+
+
+# -- 재순위 점수 기준 거절(R4, 2026-12-02) -----------------------------------------------
+
+def _scored(rerank):
+    return {**CHUNK, "evidence": {"scores": {"rerank": rerank}}}
+
+
+def _with_floor(world, floor):
+    world.c_own.search_settings = {"min_rerank_score": floor}
+    world.db.commit()
+    return world.c_own
+
+
+def test_weak_evidence_is_refused_without_calling_the_answer_model(chat_env, world):
+    _conv, msg = chat_env.build(collection=_with_floor(world, 0.3))
+    provider = ScriptedProvider()
+
+    chat_env.run(msg.id, provider, retrieve=MagicMock(return_value=[_scored(0.12), _scored(0.05)]))
+
+    stored, db = chat_env.reload(msg.id)
+    assert stored.status == "DONE"
+    assert stored.answer == chat._NO_EVIDENCE_ANSWER and stored.citations == []
+    assert provider.stream_calls == []
+    trace = db.scalar(select(AnswerTrace).where(AnswerTrace.chat_message_id == msg.id))
+    assert trace.grounding == "refused"
+    assert not chat_env.redis.setex.called  # 거절은 캐시에 남기지 않는다(설정을 바꾸면 바로 답하게)
+    db.close()
+
+
+def test_evidence_at_or_above_the_floor_is_answered(chat_env, world):
+    _conv, msg = chat_env.build(collection=_with_floor(world, 0.3))
+
+    chat_env.run(msg.id, ScriptedProvider(), retrieve=MagicMock(return_value=[_scored(0.3)]))
+
+    stored, db = chat_env.reload(msg.id)
+    assert stored.answer == "정답입니다[1]"
+    db.close()
+
+
+def test_results_without_rerank_scores_are_not_refused(chat_env, world):
+    # 재순위를 끈 컬렉션은 판단할 점수가 없으니 거절하지 않는다(R4는 재순위 점수 하나만 본다)
+    _conv, msg = chat_env.build(collection=_with_floor(world, 0.3))
+
+    chat_env.run(msg.id, ScriptedProvider())
+
+    stored, db = chat_env.reload(msg.id)
+    assert stored.answer == "정답입니다[1]"
+    db.close()
+
+
+def test_floor_zero_keeps_the_old_behaviour(chat_env, world):
+    _conv, msg = chat_env.build(collection=_with_floor(world, 0.0))
+
+    chat_env.run(msg.id, ScriptedProvider(), retrieve=MagicMock(return_value=[_scored(0.01)]))
+
+    stored, db = chat_env.reload(msg.id)
+    assert stored.answer == "정답입니다[1]"
+    db.close()
+
+
+def test_each_citation_records_whether_its_quoted_phrase_was_found(chat_env):
+    # V1(2026-12-02): [n]이 붙은 문장의 구절을 n번 발췌문에서 찾아 글자 범위를 남긴다
+    _conv, msg = chat_env.build()
+    chunk = {**CHUNK, "text": "직원의 근무시간은 휴게시간을 제외하고 40시간으로 한다."}
+    provider = ScriptedProvider(stream_answers=("근무시간은 휴게시간을 제외하고 40시간입니다[1].",))
+
+    chat_env.run(msg.id, provider, retrieve=MagicMock(return_value=[chunk, CHUNK]))
+
+    stored, db = chat_env.reload(msg.id)
+    first, second = stored.citations
+    assert first["quote_check"]["status"] == "chunk"
+    assert chunk["text"][first["quote_check"]["start"]:first["quote_check"]["end"]] == first["quote_check"]["quote"]
+    assert second["quote_check"] is None  # 답이 가리키지 않은 발췌문
+    db.close()
+
+
+def test_nothing_retrieved_is_refused_with_the_default_floor(chat_env):
+    # 기본 기준(0.1)에서는 근거가 하나도 없으면 LLM을 부르지 않는다(R4, 2026-12-02)
+    _conv, msg = chat_env.build()
+    provider = ScriptedProvider()
+
+    chat_env.run(msg.id, provider, retrieve=MagicMock(return_value=[]))
+
+    stored, db = chat_env.reload(msg.id)
+    assert stored.answer == chat._NO_EVIDENCE_ANSWER and stored.citations == []
+    assert provider.stream_calls == []
     db.close()

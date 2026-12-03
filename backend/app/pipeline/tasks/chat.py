@@ -89,6 +89,29 @@ def _is_degenerate_answer(answer: str) -> bool:
     return bool(stripped) and bool(_BARE_CITATION_RE.match(stripped))
 
 
+# 근거의 재순위 최고 점수가 컬렉션 기준(min_rerank_score)보다 낮을 때 LLM 대신 내는 답(R4, 2026-12-02).
+# 인용 번호가 없어 골든 평가는 이 답을 거절로 센다(services/golden_eval.score_abstention)
+_NO_EVIDENCE_ANSWER = (
+    "질문과 충분히 관련된 내용을 문서에서 찾지 못해 답하지 않았습니다. "
+    "질문을 더 구체적으로 바꾸거나, 찾는 내용이 든 컬렉션을 골라 다시 물어보세요."
+)
+
+
+def _evidence_too_weak(db, collection_id: str | None, chunks: list[dict]) -> bool:
+    """재순위 최고 점수가 기준보다 낮으면 True. 기준이 0이거나 재순위 점수가 없으면 거절하지 않는다.
+    근거가 하나도 없을 때는 기준이 켜져 있으면 거절한다."""
+    from app.services.agentic.deep_search import top_rerank_score
+    from app.services.search_settings import collection_search_settings_sync
+
+    floor = collection_search_settings_sync(db, collection_id).min_rerank_score
+    if floor <= 0:
+        return False
+    if not chunks:
+        return True
+    top = top_rerank_score(chunks)
+    return top is not None and top < floor
+
+
 _REFLECTION_SYSTEM_PROMPT = (
     "당신은 답변이 주어진 발췌문에 충분히 근거하는지 평가하는 검증자입니다. "
     "답변이 발췌문 내용만으로 충분히 뒷받침되면 'SUFFICIENT', "
@@ -329,6 +352,49 @@ def _scope_collection_ids(
     return _accessible_collection_ids(db, user_id, project_id=project_id)
 
 
+def _requested_scope_ids(db, collection_id: str | None, project_id: str | None) -> list[str] | None:
+    """사용자가 고른 검색 범위. 권한으로 좁힌 목록이 아니라 고른 컬렉션 하나, 또는 고른 프로젝트의 모든
+    컬렉션이다. 범위를 고르지 않았으면 None(전체). 권한 사후 필터(B안)에서만 쓴다."""
+    if collection_id:
+        return [str(collection_id)]
+    if project_id:
+        from sqlalchemy import select
+
+        from app.db.models.collection import Collection
+
+        return [str(c) for c in db.scalars(select(Collection.id).where(Collection.project_id == str(project_id)))]
+    return None
+
+
+def _postfiltered_hits(vector, lexical, with_vectors: bool, wanted: int, scope_ids, allowed_only) -> list[dict]:
+    """권한 사후 필터(B안, 2026-12-02). 벡터 DB에는 고른 범위와 문서 상태만 넣어 넉넉히 가져오고,
+    권한은 allowed_only(Postgres 판정)로만 거른다. 볼 수 있는 후보가 wanted보다 적고 아직 더 있으면
+    가져오는 수를 두 배씩 늘려 다시 묻는다. 걸러 낸 후보는 어디에도 남기지 않는다."""
+    from app.services.access_policy import qdrant_scope_filter
+    from app.services.qdrant_service import qdrant_service
+
+    fetch = wanted * settings.acl_postfilter_fetch_factor
+    allowed: list[dict] = []
+    for _ in range(settings.acl_postfilter_max_rounds):
+        found = qdrant_service.search(
+            collection=settings.qdrant_collection_name,
+            vector=vector,
+            limit=fetch,
+            with_vectors=with_vectors,
+            query_filter=qdrant_scope_filter(scope_ids),
+            lexical=lexical,
+            lexical_scope=scope_ids,
+        )
+        allowed = allowed_only(found)
+        vector_found = sum(1 for h in found if not h.get("lexical_only"))
+        if len(allowed) >= wanted or vector_found < fetch:
+            break
+        fetch *= 2
+    # 사전 필터와 같은 수의 벡터 후보만 넘긴다(재순위 비용을 같게). 키워드로만 찾은 후보는 그대로 붙인다
+    vector_hits = [h for h in allowed if not h.get("lexical_only")][:wanted]
+    return vector_hits + [h for h in allowed if h.get("lexical_only")]
+
+
 def _retrieve_chunks(
     db,
     user_id: str,
@@ -375,20 +441,31 @@ def _retrieve_chunks(
         search_query = query
     provider = get_embedding_provider()
     vector = provider.embed([search_query])[0]
-    hits = qdrant_service.search(
-        collection=settings.qdrant_collection_name,
-        vector=vector,
-        limit=limit * _HYBRID_CANDIDATE_MULTIPLIER,
-        with_vectors=search.diversify,
-        query_filter=qdrant_access_filter(ctx, scope),
-        # 키워드 색인 후보를 더한다(전체 점검 1-1). 벡터 후보에 못 든 품번·조항 번호를 찾기 위해서다
-        lexical=hybrid_query_vector(search_query, search.mode),
-        lexical_scope=scope,
-    )
-    if hits:
-        facts = load_document_facts_sync(db, {h["payload"].get("document_id") for h in hits})
+    # 키워드 색인 후보를 더한다(전체 점검 1-1). 벡터 후보에 못 든 품번·조항 번호를 찾기 위해서다
+    lexical = hybrid_query_vector(search_query, search.mode)
+    wanted = limit * _HYBRID_CANDIDATE_MULTIPLIER
+
+    def allowed_only(found: list[dict]) -> list[dict]:
+        if not found:
+            return found
+        facts = load_document_facts_sync(db, {h["payload"].get("document_id") for h in found})
         allowed = retrievable_document_ids(ctx, facts)
-        hits = [h for h in hits if h["payload"].get("document_id") in allowed]
+        return [h for h in found if h["payload"].get("document_id") in allowed]
+
+    if settings.acl_filter_mode == "postfilter":
+        hits = _postfiltered_hits(
+            vector, lexical, search.diversify, wanted, _requested_scope_ids(db, collection_id, project_id), allowed_only,
+        )
+    else:
+        hits = allowed_only(qdrant_service.search(
+            collection=settings.qdrant_collection_name,
+            vector=vector,
+            limit=wanted,
+            with_vectors=search.diversify,
+            query_filter=qdrant_access_filter(ctx, scope),
+            lexical=lexical,
+            lexical_scope=scope,
+        ))
 
     if hits:
         from app.services.chunk_stats import record_hits
@@ -652,6 +729,7 @@ def generate_answer(self, chat_message_id: str) -> dict:
     from app.db.models.answer_trace import (
         GROUNDING_FAILED,
         GROUNDING_PASSED,
+        GROUNDING_REFUSED,
         GROUNDING_SKIPPED,
     )
     from app.db.models.chat_conversation import ChatConversation
@@ -802,6 +880,21 @@ def generate_answer(self, chat_message_id: str) -> dict:
             from app.services.agentic.deep_search import prune_unrelated
 
             chunks = prune_unrelated(chunks)
+        if _evidence_too_weak(db, collection_id_str, chunks):
+            # 근거가 약하면 LLM을 부르지 않는다. 지어낸 답을 막는다(R4). 캐시에 남기지 않아 기준을 바꾸면 바로 답한다
+            msg.answer, msg.citations, msg.agent_steps = _NO_EVIDENCE_ANSWER, [], agent_steps
+            msg.status = "DONE"
+            trace["agent_steps"] = agent_steps
+            record_answer_trace(
+                db, **trace, status="DONE", answer=msg.answer, chunks=chunks, grounding=GROUNDING_REFUSED,
+                latency_ms=_elapsed_ms(started),
+            )
+            db.commit()
+            try:
+                redis_client.delete(f"chat_partial:{chat_message_id}", f"chat_progress:{chat_message_id}")
+            except Exception:
+                pass
+            return {"chat_message_id": chat_message_id, "status": "DONE", "refused": True}
         chunks = _with_parent_context(db, chunks, collection_id_str)
         if is_external_backend(spec["backend"]):
             ensure_external_allowed(db, chunks)
@@ -951,6 +1044,13 @@ def generate_answer(self, chat_message_id: str) -> dict:
                 "page_end": locations.get(str(c.get("chunk_ref")), (None, None))[1],
             }
             for i, c in enumerate(chunks)
+        ]
+        # 인용 구절 확인(V1): [n]이 붙은 문장의 구절이 n번 발췌문에 실제로 있는지 문자열로 본다
+        from app.services.citation_quote import check_citations
+
+        msg.citations = [
+            {**citation, "quote_check": check}
+            for citation, check in zip(msg.citations, check_citations(answer, chunks), strict=True)
         ]
         if agent_steps is not None:
             agent_steps["timings_ms"]["verify"] = _elapsed_ms(verify_started)

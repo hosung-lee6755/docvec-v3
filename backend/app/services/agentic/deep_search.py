@@ -63,14 +63,22 @@ def _relevance(hit: dict) -> float | None:
     return hit.get("score")
 
 
+def _rerank_score(hit: dict):
+    evidence = hit.get("evidence")
+    return ((evidence.get("scores") or {}).get("rerank")) if isinstance(evidence, dict) else None
+
+
+def top_rerank_score(hits: list[dict]) -> float | None:
+    """근거 가운데 가장 높은 재순위 점수. 재순위 점수가 하나도 없으면 None(재순위를 끈 컬렉션)."""
+    numeric = [s for s in (_rerank_score(h) for h in hits) if isinstance(s, (int, float))]
+    return max(numeric) if numeric else None
+
+
 def prune_unrelated(hits: list[dict]) -> list[dict]:
     """재순위 점수가 최고점의 RELATIVE_FLOOR배보다 낮거나 0인 근거를 뺀다.
     재순위 점수가 없는 결과(재순위를 끈 컬렉션)는 판단 근거가 없으므로 그대로 둔다.
     코사인이나 BM25 같은 다른 점수는 척도가 달라 비율로 비교하지 않는다."""
-    scores = [
-        ((h.get("evidence") or {}).get("scores") or {}).get("rerank") if isinstance(h.get("evidence"), dict) else None
-        for h in hits
-    ]
+    scores = [_rerank_score(h) for h in hits]
     numeric = [s for s in scores if isinstance(s, (int, float))]
     if not numeric:
         return hits

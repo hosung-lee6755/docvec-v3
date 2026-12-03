@@ -1,4 +1,4 @@
-import type { RetrievalEvidence } from '../components/chat/CitationEvidence'
+import type { QuoteCheck, RetrievalEvidence } from '../components/chat/CitationEvidence'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '../lib/apiClient'
 
@@ -28,6 +28,8 @@ export interface ChatCitation {
   // 절 경로(제목 목록)와 끝 쪽. 예전 답변과 가린 인용에는 없다
   section_path?: string[] | null
   page_end?: number | null
+  // 인용 구절 확인(V1). 답이 가리키지 않은 인용, 예전 답변, 가린 인용에는 없다
+  quote_check?: QuoteCheck | null
 }
 
 // v3 마일스톤 5 심층 검색 — 하위 질문별 검색 과정. 지금 볼 수 없는 문서는 서버가 가려서 보낸다.

@@ -264,6 +264,19 @@ def qdrant_access_filter(
     )
 
 
+def qdrant_scope_filter(collection_ids: Iterable[str] | None) -> Filter:
+    """권한 조건 없는 검색 범위 필터(사후 필터 B안, 2026-12-02).
+
+    사용자가 고른 범위(컬렉션 목록)와 문서 상태(끈 청크, 이전 판·보관·만료)만 건다. 등급·ACL·소유자는
+    넣지 않으므로 권한 밖 문서도 후보로 나온다. 부르는 쪽은 결과를 retrievable_document_ids로 반드시
+    다시 걸러야 하고, 걸러 낸 후보의 글·점수·건수를 밖으로 내보내면 안 된다.
+    collection_ids가 None이면 컬렉션 조건 없이 전체에서 찾는다."""
+    must: list = []
+    if collection_ids is not None:
+        must.append(FieldCondition(key="collection_id", match=MatchAny(any=[str(c) for c in collection_ids])))
+    return Filter(must=must or None, must_not=_INACTIVE_POINT_CONDITIONS)
+
+
 # 끈 청크와 검색에서 빠진 문서(이전 버전, 보관, 만료)의 포인트. 소유자 조건보다 바깥에 둬 업로더도 거른다
 _INACTIVE_POINT_CONDITIONS = [
     FieldCondition(key="disabled", match=MatchValue(value=True)),

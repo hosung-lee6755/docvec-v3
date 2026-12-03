@@ -384,15 +384,10 @@ def test_extract_hwpx_rejects_xml_with_entity_declarations(tmp_path):
 
 
 def _fake_hwp5(xml: bytes | Exception):
-    module = MagicMock()
-
-    def dump(buf, xml_declaration):
-        if isinstance(xml, Exception):
-            raise xml
-        buf.write(xml)
-
-    module.Hwp5File.return_value.xmlevents.return_value.dump.side_effect = dump
-    return {"hwp5": MagicMock(), "hwp5.xmlmodel": module}
+    """구형 HWP 읽기(read_hwp_tree)가 이 XML 모델을 돌려주게 한다(2026-12-02 pyhwp 대체 뒤)."""
+    if isinstance(xml, Exception):
+        return patch.object(hwp, "read_hwp_tree", side_effect=xml)
+    return patch.object(hwp, "read_hwp_tree", return_value=ET.fromstring(xml))
 
 
 def _hwp_doc_xml(body: str) -> bytes:
@@ -406,7 +401,7 @@ def test_extract_hwp_parses_body_tables_and_embedded_images():
     )
     modules = _fake_hwp5(_hwp_doc_xml(_hwp_p("본문", inner=table)))
 
-    with patch.dict("sys.modules", modules), \
+    with modules, \
          patch.object(hwp, "_hwp_bindata_named", return_value=[("BIN0001", PNG)]):
         doc = HWPAdapter().extract(Path("a.hwp"), {})
 
@@ -421,7 +416,7 @@ def test_extract_hwp_parses_body_tables_and_embedded_images():
 def test_extract_hwp_without_bodytext_yields_empty_page():
     modules = _fake_hwp5(b"<HwpDoc/>")
 
-    with patch.dict("sys.modules", modules), \
+    with modules, \
          patch.object(hwp, "_hwp_bindata_named", return_value=[]):
         doc = HWPAdapter().extract(Path("a.hwp"), {})
 
@@ -431,7 +426,7 @@ def test_extract_hwp_without_bodytext_yields_empty_page():
 def test_extract_hwp_image_failure_is_a_warning_not_an_error():
     modules = _fake_hwp5(_hwp_doc_xml(_hwp_p("본문")))
 
-    with patch.dict("sys.modules", modules), \
+    with modules, \
          patch.object(hwp, "_hwp_bindata_named", side_effect=RuntimeError("ole broken")):
         doc = HWPAdapter().extract(Path("a.hwp"), {})
 
@@ -442,20 +437,11 @@ def test_extract_hwp_image_failure_is_a_warning_not_an_error():
 def test_extract_hwp_parse_failure_returns_empty_document_with_warning():
     modules = _fake_hwp5(RuntimeError("bad header"))
 
-    with patch.dict("sys.modules", modules):
+    with modules:
         doc = HWPAdapter().extract(Path("a.hwp"), {})
 
     assert doc.pages == [] and doc.page_count == 0
     assert doc.warnings == ["HWP extraction failed: bad header"]
-
-
-def test_extract_hwp_reports_missing_pyhwp_library():
-    # a None entry in sys.modules makes `import hwp5...` raise ImportError
-    with patch.dict("sys.modules", {"hwp5": None, "hwp5.xmlmodel": None}):
-        doc = HWPAdapter().extract(Path("a.hwp"), {})
-
-    assert doc.pages == []
-    assert "pyhwp library not installed" in doc.warnings[0]
 
 
 # ------------------------------------------------- 문서 순서와 셀 안 문단(2026-11-13)
@@ -649,7 +635,7 @@ def test_extract_hwp_anchors_each_picture_after_its_host_paragraph():
     body = _hwp_p("표지") + _hwp_p("시험 장비", inner=picture)
     xml = f"<HwpDoc>{docinfo}<BodyText>{body}</BodyText></HwpDoc>".encode()
 
-    with patch.dict("sys.modules", _fake_hwp5(xml)), \
+    with _fake_hwp5(xml), \
          patch.object(hwp, "_hwp_bindata_named", return_value=[("BIN0001", PNG), ("BIN0002", JPG)]):
         page = HWPAdapter().extract(Path("a.hwp"), {}).pages[0]
 

@@ -17,6 +17,13 @@ const ROW_STYLE = {
 
 const HINT_STYLE = { marginLeft: 'var(--space-2)', color: 'var(--color-text-muted)' } as const
 
+// 재순위 점수는 0~1이다. 빈 칸이나 범위 밖 값은 가까운 끝값으로 맞춘다
+function clampScore(input: string): number {
+  const value = Number(input)
+  if (!Number.isFinite(value)) return 0
+  return Math.min(1, Math.max(0, value))
+}
+
 export function SearchSettingsSection({ collection }: { collection: Collection }) {
   // 예전에 저장한 설정에는 새 항목(parent_context)이 없어 기본값으로 채운다
   const saved = { ...DEFAULT_SEARCH_SETTINGS, ...collection.search_settings }
@@ -108,6 +115,27 @@ export function SearchSettingsSection({ collection }: { collection: Collection }
             Parent Retrieval. 검색은 작은 청크로 하고, 채팅 답변을 만들 때 근거 청크와 같은 상위 절의 앞뒤 청크를 함께 넘깁니다.
           </span>
         </span>
+
+        {draft.rerank && (
+          <>
+            <label htmlFor="search_min_rerank">거절 기준 점수</label>
+            <span>
+              <input
+                id="search_min_rerank"
+                type="number"
+                min={0}
+                max={1}
+                step={0.01}
+                value={draft.min_rerank_score}
+                onChange={(e) => set('min_rerank_score', clampScore(e.target.value))}
+                style={{ width: 80 }}
+              />
+              <span style={HINT_STYLE}>
+                채팅 근거 가운데 재순위 점수가 가장 높은 것도 이 값보다 낮으면, 답을 지어내지 않고 찾지 못했다고 답합니다. 0이면 끕니다.
+              </span>
+            </span>
+          </>
+        )}
       </div>
 
       {update.isError && <ErrorAlert error={update.error} message="검색 설정을 저장하지 못했습니다." />}

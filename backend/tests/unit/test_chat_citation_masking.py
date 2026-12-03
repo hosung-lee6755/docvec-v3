@@ -122,3 +122,21 @@ async def test_old_stored_citations_without_the_new_fields_still_load(world):
 
     visible = detail.messages[0].citations[0]
     assert visible.section_path is None and visible.page_end is None
+
+
+async def test_masked_citation_does_not_leak_the_checked_quote(world):
+    # 인용 구절 확인(V1)의 구절은 본문 글이라 가린 인용에는 남으면 안 된다
+    check = {"status": "chunk", "quote": "비밀 구절입니다", "start": 0, "end": 8}
+    msg = world["msg"]
+    msg.citations = [
+        {**_citation(1, world["open_doc"], "공개 발췌"), "quote_check": {**check, "quote": "공개 발췌"}},
+        {**_citation(2, None, "삭제된 문서 발췌"), "quote_check": check},
+    ]
+    await world["db"].commit()
+
+    detail = await chat_api.get_conversation(world["conv"].id, world["db"], world["reader"])
+
+    visible, masked = detail.messages[0].citations
+    assert visible.quote_check["quote"] == "공개 발췌"
+    assert masked.quote_check is None
+    assert "비밀 구절" not in detail.model_dump_json()

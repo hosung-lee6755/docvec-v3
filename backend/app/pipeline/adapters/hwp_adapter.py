@@ -48,6 +48,13 @@ def _looks_like_image(data: bytes) -> bool:
     return any(data.startswith(magic) for magic in _IMAGE_MAGIC_PREFIXES)
 
 
+def read_hwp_tree(file_path):
+    """구형 HWP 를 본문 추출과 미리보기가 읽는 XML 모델로 읽는다(hwp5_reader.py, 2026-12-02 pyhwp 대체)."""
+    from app.pipeline.adapters.hwp5_reader import read_hwp5
+
+    return read_hwp5(file_path)
+
+
 def _hwp_bindata_images(file_path) -> list[bytes]:
     return [data for _stem, data in _hwp_bindata_named(file_path)]
 
@@ -525,29 +532,12 @@ class HWPAdapter(BaseAdapter):
         return self._extract_hwp(file_path)
 
     def _extract_hwp(self, file_path: Path) -> RawParsedDocument:
-        try:
-            from io import BytesIO
-
-            from hwp5.xmlmodel import Hwp5File
-
-            from app.core.safe_xml import parse_xml_bytes
-        except ImportError:
-            return RawParsedDocument(
-                format_id="hwp",
-                page_count=0,
-                pages=[],
-                metadata={},
-                warnings=["pyhwp library not installed; cannot parse .hwp files"],
-            )
-
         paragraphs: list[str] = []
         raw_tables: list[list[list[str]]] = []
         order: list[tuple[str, int]] = []
         ctx = _HwpxContext()
         try:
-            buf = BytesIO()
-            Hwp5File(str(file_path)).xmlevents(embedbin=False).dump(buf, xml_declaration=True)
-            root = parse_xml_bytes(buf.getvalue())
+            root = read_hwp_tree(file_path)
             body = root.find("BodyText")
             if body is not None:
                 ctx.styles = load_hwp_styles(root)

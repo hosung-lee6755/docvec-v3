@@ -4,6 +4,9 @@
 재순위, 사전 확장, 권한 필터, 현재 버전 조건이 모두 같다. 실행자의 권한으로 검색하므로 결과에
 실행자가 볼 수 없는 문서는 나오지 않는다. 자동 재평가는 컬렉션 소유자의 권한으로 돈다.
 
+기대 문서가 없는 질의는 "답 없음" 질의다(2026-12-02). 문서에 근거가 없는 질문에 답을 지어내지 않고 거절하는지
+보려고 둔다. 검색 지표 평균에서는 빼고, 답변까지 평가하면 거절했는지(abstained)를 따로 센다.
+
 일치 판정은 문서 계보(lineage) 단위다. 기대 문서가 새 버전으로 바뀌어도 같은 문서로 본다.
 질의마다 정밀도, 재현율, 적중 여부(hit@k), 역순위(첫 정답의 1/순위)를 내고 평균을 낸다.
 
@@ -14,6 +17,7 @@ settings.golden_regression_tolerance보다 크게 떨어지면 회귀다. 기준
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 
@@ -55,7 +59,13 @@ def _ordered_unique(values: Iterable[str]) -> list[str]:
 
 
 def score_query(expected_ids: list, retrieved_ids: list[str], lineage_of: dict[str, str]) -> dict:
-    """retrieved_ids는 순위 순서의 문서 id다. 같은 계보는 한 번만 센다."""
+    """retrieved_ids는 순위 순서의 문서 id다. 같은 계보는 한 번만 센다.
+    기대 문서가 없으면 답 없음 질의라 검색 점수를 매기지 않는다."""
+    if not expected_ids:
+        return {
+            "unanswerable": True, "precision": None, "recall": None, "hit": None,
+            "reciprocal_rank": None, "first_hit_rank": None,
+        }
     expected = _ordered_unique(lineage_of.get(str(e), str(e)) for e in expected_ids)
     retrieved = _ordered_unique(lineage_of.get(str(r), str(r)) for r in retrieved_ids)
     expected_set = set(expected)
@@ -91,12 +101,34 @@ def score_facts(expected_facts: list[str], answer: str | None) -> dict:
     }
 
 
+# 답에 [1] 같은 인용 표시가 하나도 없으면 근거를 대지 않은 답, 곧 거절로 본다. 채팅 프롬프트는 근거가 있는
+# 문장마다 인용 번호를 달게 하고, 근거가 약해 거절한 답(chat._NO_EVIDENCE_ANSWER)에는 인용이 없다
+_CITATION_MARK_RE = re.compile(r"\[\d+\]")
+
+
+def score_abstention(answer: str | None) -> dict:
+    if answer is None:
+        return {"abstained": None}
+    return {"abstained": not _CITATION_MARK_RE.search(answer)}
+
+
+def mean_abstain_rate(results: list[dict]) -> float | None:
+    """답 없음 질의 가운데 거절한 비율. 답을 만들지 않은 실행이면 None."""
+    values = [r["abstained"] for r in results if r.get("unanswerable") and r.get("abstained") is not None]
+    return sum(1 for v in values if v) / len(values) if values else None
+
+
+def _answerable(results: list[dict]) -> list[dict]:
+    return [r for r in results if not r.get("unanswerable")]
+
+
 def mean_fact_recall(results: list[dict]) -> float | None:
     values = [r["fact_recall"] for r in results if r.get("fact_recall") is not None]
     return sum(values) / len(values) if values else None
 
 
 def summarize(results: list[dict]) -> dict:
+    results = _answerable(results)
     n = len(results)
     if not n:
         return {"mean_precision": 0.0, "mean_recall": 0.0, "mean_hit_rate": 0.0, "mean_mrr": 0.0}
@@ -118,8 +150,8 @@ def _mean_of(rows: list[dict], key: str) -> float | None:
 def compare_with_baseline(baseline: GoldenEvalRun, means: dict, results: list[dict], tolerance: float) -> dict:
     """기준 실행과 비교한다. 두 실행에 모두 있는 질의만 비교해, 질의를 추가·삭제·수정한 것이 회귀로
     보이지 않게 한다. 기준에 질의별 값이 없는 지표(마일스톤 7 이전 실행의 적중률, MRR)는 건너뛴다."""
-    base_rows = {str(r.get("golden_query_id")): r for r in baseline.results or []}
-    common = [r for r in results if str(r["golden_query_id"]) in base_rows]
+    base_rows = {str(r.get("golden_query_id")): r for r in _answerable(baseline.results or [])}
+    common = [r for r in _answerable(results) if str(r["golden_query_id"]) in base_rows]
     base_common = [base_rows[str(r["golden_query_id"])] for r in common]
     metrics: dict[str, dict] = {}
     regressed: list[str] = []
@@ -136,7 +168,7 @@ def compare_with_baseline(baseline: GoldenEvalRun, means: dict, results: list[di
     baseline_hits = {str(r.get("golden_query_id")) for r in baseline.results or [] if r.get("hit")}
     lost = [
         {"golden_query_id": r["golden_query_id"], "query": r["query"]}
-        for r in results
+        for r in _answerable(results)
         if not r["hit"] and str(r["golden_query_id"]) in baseline_hits
     ]
     return {
@@ -197,15 +229,22 @@ def _answer_result(db, run: GoldenEvalRun, gq: GoldenQuery) -> dict:
     answer = (message.answer or "") if done else ""
     return {
         **score_facts(list(gq.expected_facts or []), answer),
+        **(score_abstention(answer if done else None) if not gq.expected_document_ids else {}),
         "answer_status": "DONE" if done else "FAILED",
         "answer": answer[:_ANSWER_MAX_LEN] or None,
         "citation_count": len(message.citations or []) if done else 0,
     }
 
 
+def _wants_answer(gq: GoldenQuery) -> bool:
+    """답을 만들어 볼 질의: 기대 사실이 있는 질의와 답 없음 질의(거절하는지 본다)."""
+    return bool(gq.expected_facts) or not gq.expected_document_ids
+
+
 def evaluate_run_sync(db, run_id: str) -> GoldenEvalRun | None:
     """대기 중인 실행 하나를 끝까지 돌린다. 실패하면 FAILED와 사유를 남긴다."""
     from app.pipeline.tasks.chat import _retrieve_chunks
+    from app.services.agentic.deep_search import top_rerank_score
     from app.services.search_settings import collection_search_settings_sync
 
     run = db.get(GoldenEvalRun, run_id)
@@ -218,11 +257,14 @@ def evaluate_run_sync(db, run_id: str) -> GoldenEvalRun | None:
         search = collection_search_settings_sync(db, collection_id)
         queries = db.scalars(select(GoldenQuery).where(GoldenQuery.collection_id == collection_id)).all()
         retrieved_by_query: dict[str, list[str]] = {}
+        top_score_by_query: dict[str, float | None] = {}
         for gq in queries:
             chunks = _retrieve_chunks(
                 db, str(run.created_by), gq.query, collection_id, limit=run.top_k, record_stats=False,
             )
             retrieved_by_query[str(gq.id)] = _retrieved_document_ids(chunks)
+            # 거절 기준(검색 설정 min_rerank_score)을 정할 때 답 있는 질의와 답 없는 질의의 점수 분포를 본다
+            top_score_by_query[str(gq.id)] = top_rerank_score(chunks)
         all_ids = {str(d) for gq in queries for d in gq.expected_document_ids}
         all_ids |= {d for ids in retrieved_by_query.values() for d in ids}
         lineage_of = _lineage_map(db, all_ids)
@@ -232,8 +274,9 @@ def evaluate_run_sync(db, run_id: str) -> GoldenEvalRun | None:
                 "query": gq.query,
                 "expected_document_ids": [str(d) for d in gq.expected_document_ids],
                 "retrieved_document_ids": retrieved_by_query[str(gq.id)],
+                "top_rerank_score": top_score_by_query[str(gq.id)],
                 **score_query(gq.expected_document_ids, retrieved_by_query[str(gq.id)], lineage_of),
-                **(_answer_result(db, run, gq) if run.with_answers and gq.expected_facts else {}),
+                **(_answer_result(db, run, gq) if run.with_answers and _wants_answer(gq) else {}),
             }
             for gq in queries
         ]
@@ -256,6 +299,7 @@ def _finish(db, run: GoldenEvalRun, results: list[dict], means: dict, search_set
     run.mean_hit_rate = means["mean_hit_rate"]
     run.mean_mrr = means["mean_mrr"]
     run.mean_fact_recall = mean_fact_recall(results)
+    run.mean_abstain_rate = mean_abstain_rate(results)
     run.search_settings = search_settings
     baseline = db.scalar(
         select(GoldenEvalRun).where(

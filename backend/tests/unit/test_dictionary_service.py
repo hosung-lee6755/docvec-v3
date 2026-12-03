@@ -254,3 +254,19 @@ async def test_expand_query_does_not_duplicate_term_already_in_query():
 
     assert added == []
     assert query == "AI 는 인공지능의 줄임말"
+
+
+def test_user_words_keep_only_the_spaced_form_when_forms_differ_by_spaces():
+    """kiwi는 공백만 다른 두 표기 중 하나만 쓰고, 어느 쪽인지가 버전마다 다르다(2026-12-02)."""
+    assert dictionary_service._user_words("랭그래프", ["랭 그래프", "LangGraph"]) == ["랭 그래프", "LangGraph"]
+    assert dictionary_service._user_words("랭 그래프", ["랭그래프"]) == ["랭 그래프"]
+    assert dictionary_service._user_words("개인정보", []) == ["개인정보"]
+
+
+@pytest.mark.asyncio
+async def test_custom_word_normalize_also_maps_the_unspaced_form():
+    await _refresh([
+        _entry("custom_word", "랭그래프", variants=["랭 그래프"], processing_rule="NORMALIZE"),
+    ])
+
+    assert "랭그래프" in dictionary_service.tokenize("랭그래프 사용법")

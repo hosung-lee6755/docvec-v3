@@ -131,7 +131,11 @@ def test_chunk_stats_client_is_created_once_and_cached():
 
 @pytest.fixture
 def clean_reranker():
-    with patch.object(reranker, "_reranker", None), patch.object(reranker, "_load_failed", False):
+    # _has_gpu 를 막지 않으면 진짜 torch 를 import 한다. 시험들은 sys.modules 를 patch.dict 로 바꾸므로, 그 안에서
+    # 처음 import 된 torch 모듈이 patch 가 끝날 때 sys.modules 에서 빠지고, 다음 import 때 torch C 확장이 다시
+    # 초기화되면서 메모리가 깨져 뒤 시험의 GC 에서 세그폴트가 났다(2026-12-02). GPU 여부는 시험마다 직접 정한다
+    with patch.object(reranker, "_reranker", None), patch.object(reranker, "_retry_at", 0.0), \
+         patch.object(reranker, "_has_gpu", return_value=False):
         yield
 
 
@@ -156,14 +160,43 @@ def test_reranker_loads_once_with_fp16_only_on_gpu(clean_reranker, has_gpu, fp16
     module.FlagReranker.assert_called_once_with(reranker._MODEL_NAME, use_fp16=fp16)
 
 
-def test_reranker_load_failure_is_permanent_and_not_retried(clean_reranker):
-    modules, module = _fake_flag_module(error=RuntimeError("oom"))
-    with patch.dict("sys.modules", modules):
+def test_reranker_load_failure_is_retried_only_after_cooldown(clean_reranker):
+    """워커 시작 직후 적재가 한 번 실패해도(GPU 경합, meta tensor) 프로세스가 끝날 때까지 재순위가 빠지지 않는다.
+    2026-12-02 골든 평가에서 적재 실패 한 번으로 평가 전체가 재순위 없이 돌았다."""
+    modules, module = _fake_flag_module(error=RuntimeError("Cannot copy out of meta tensor"))
+    clock = [1000.0]
+    with patch.dict("sys.modules", modules), patch.object(reranker, "_now", side_effect=lambda: clock[0]):
         assert reranker._get_reranker() is None
-        assert reranker._get_reranker() is None
+        assert reranker._get_reranker() is None  # 쉬는 동안은 요청마다 다시 올리지 않는다
+        assert module.FlagReranker.call_count == 1
 
-    module.FlagReranker.assert_called_once()
-    assert reranker._load_failed is True
+        module.FlagReranker.side_effect = None
+        module.FlagReranker.return_value = "MODEL"
+        clock[0] += reranker._RETRY_SECONDS
+        assert reranker._get_reranker() == "MODEL"
+
+    assert module.FlagReranker.call_count == 2
+
+
+def test_reranker_and_embedding_models_load_under_one_process_lock(clean_reranker):
+    """두 모델을 한 프로세스에서 동시에 올리면 transformers 의 빈 가중치 초기화가 서로 엉켜 meta tensor 오류가 난다."""
+    from app.services import embedding
+    from app.services.model_loading import MODEL_LOAD_LOCK
+
+    held = []
+
+    def build(*_args, **_kwargs):
+        held.append(MODEL_LOAD_LOCK._is_owned())
+        return "MODEL"
+
+    modules, module = _fake_flag_module()
+    module.FlagReranker.side_effect = build
+    with patch.dict("sys.modules", modules), patch.dict(embedding._provider_cache, {}, clear=True), \
+         patch.object(embedding, "_build_provider", side_effect=build):
+        reranker._get_reranker()
+        embedding.get_embedding_provider("bge-m3")
+
+    assert held == [True, True]
 
 
 def _model(scores):

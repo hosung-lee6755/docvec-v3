@@ -31,6 +31,21 @@ def _norm(value: str, case_sensitive: bool) -> str:
     return value if case_sensitive else value.lower()
 
 
+def _user_words(term: str, variants: list[str]) -> list[str]:
+    """kiwi에 등록할 낱말. 공백만 다른 표기("랭그래프"와 "랭 그래프")는 띄어 쓴 쪽 하나만 남긴다.
+
+    kiwi는 둘을 같은 낱말로 보고 하나만 쓰는데, 어느 쪽이 남는지가 버전마다 다르다(0.23은 나중 것,
+    0.25는 먼저 것). 띄어 쓴 표기가 남아야 "랭 그래프"와 "랭그래프"가 모두 한 토큰("랭 그래프")이 되고,
+    NORMALIZE가 그 토큰을 표준어로 바꿀 수 있다(2026-12-02, kiwipiepy 0.25.1 전환).
+    """
+    chosen: dict[str, str] = {}
+    for word in [term, *variants]:
+        key = "".join(word.split())
+        if key not in chosen or (" " in word and " " not in chosen[key]):
+            chosen[key] = word
+    return list(chosen.values())
+
+
 async def refresh_dictionary_cache(db: AsyncSession) -> None:
     """Rebuild the in-process Kiwi analyzer, stopword rules, and synonym/alias
     expansion maps from the dictionary_entries table (+ their variants).
@@ -99,9 +114,8 @@ def _install_entries(entries) -> None:
             # matches 문서_처리_사전_스키마.md §3's processingRule semantics.
             if entry.processing_rule == "IGNORE":
                 continue
-            kiwi.add_user_word(entry.term, "NNP")
-            for variant in variant_terms:
-                kiwi.add_user_word(variant, "NNP")
+            for word in _user_words(entry.term, variant_terms):
+                kiwi.add_user_word(word, "NNP")
             if entry.processing_rule == "NORMALIZE":
                 for variant in variant_terms:
                     expand_map[_norm(variant, entry.case_sensitive)] = entry.term

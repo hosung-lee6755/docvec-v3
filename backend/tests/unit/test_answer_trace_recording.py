@@ -19,6 +19,7 @@ from tests.unit.test_task_chat import (  # noqa: F401
     CHUNK,
     ScriptedProvider,
     _document,
+    _with_floor,
     chat_env,
     session_factory,
     world,
@@ -132,8 +133,20 @@ def test_ungrounded_answer_records_failed_grounding_and_broadening(chat_env, wor
     db.close()
 
 
-def test_nothing_retrieved_records_skipped_grounding(chat_env, world):
+def test_nothing_retrieved_records_refused_grounding_by_default(chat_env, world):
+    """거절 기준 점수(기본 0.1)가 있으면 근거가 하나도 없을 때 LLM을 부르지 않고 거절로 남긴다(R4, 2026-12-02)."""
     _conv, msg = chat_env.build()
+
+    chat_env.run(msg.id, ScriptedProvider(), retrieve=MagicMock(return_value=[]))
+
+    db = world.factory()
+    trace = _trace_for(db, msg.id)
+    assert trace.grounding == "refused" and _sources(db, trace) == []
+    db.close()
+
+
+def test_nothing_retrieved_records_skipped_grounding_without_floor(chat_env, world):
+    _conv, msg = chat_env.build(collection=_with_floor(world, 0.0))
 
     chat_env.run(msg.id, ScriptedProvider(), retrieve=MagicMock(return_value=[]))
 

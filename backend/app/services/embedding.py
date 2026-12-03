@@ -1,11 +1,11 @@
 import hashlib
 import math
 import struct
-import threading
 from abc import ABC, abstractmethod
 from typing import TypedDict
 
 from app.core.config import settings
+from app.services.model_loading import MODEL_LOAD_LOCK
 
 
 class EmbeddingProvider(ABC):
@@ -164,7 +164,8 @@ EMBEDDING_MODEL_REGISTRY: dict[str, EmbeddingModelSpec] = {
 }
 
 _provider_cache: dict[str, EmbeddingProvider] = {}
-_provider_cache_lock = threading.Lock()
+# 재순위 모델과 같은 잠금이다. 두 모델이 동시에 올라가면 meta tensor 오류가 난다(model_loading.py, 2026-12-02)
+_provider_cache_lock = MODEL_LOAD_LOCK
 
 
 def _build_provider(key: str, spec: EmbeddingModelSpec) -> EmbeddingProvider:

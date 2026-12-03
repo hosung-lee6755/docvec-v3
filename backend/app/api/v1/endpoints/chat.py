@@ -49,6 +49,9 @@ class ChatCitation(BaseModel):
     # 절 경로(제목 목록)와 끝 쪽(2026-11-17). 예전 답변과 가린 인용에는 없다
     section_path: list[str] | None = None
     page_end: int | None = None
+    # 인용 구절 확인(V1, 2026-12-02). status는 chunk(청크에서 찾음, start·end는 text 안 글자 범위),
+    # context(앞뒤 문맥에서만 찾음), unverified(못 찾음). 답이 가리키지 않은 인용, 예전 답변, 가린 인용에는 없다
+    quote_check: dict | None = None
 
 
 class ChatMessageResponse(BaseModel):
@@ -126,7 +129,7 @@ def _masked(citation: ChatCitation) -> ChatCitation:
     return citation.model_copy(update={
         "hidden": True, "document_id": None, "collection_id": None, "collection_name": None,
         "project_id": None, "project_name": None, "filename": None, "page_number": None, "text": "", "evidence": None, "chunk_id": None,
-        "section_path": None, "page_end": None,
+        "section_path": None, "page_end": None, "quote_check": None,
     })
 
 

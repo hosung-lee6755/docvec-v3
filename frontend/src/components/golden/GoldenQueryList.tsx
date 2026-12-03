@@ -37,7 +37,8 @@ export default function GoldenQueryList({ items, docOptions, isSaving, saveError
       return next
     })
 
-  const canSave = !!draftQuery.trim() && draftExpected.size > 0
+  // 기대 문서를 모두 비우면 답 없음 질문으로 저장한다
+  const canSave = !!draftQuery.trim()
 
   const handleSave = (queryId: string) => {
     if (!canSave) return
@@ -91,7 +92,10 @@ export default function GoldenQueryList({ items, docOptions, isSaving, saveError
               value={draftFacts}
               onChange={(e) => setDraftFacts(e.target.value)}
             />
-            {!canSave && <Alert tone="warning">질문과 기대 문서를 하나 이상 입력하세요.</Alert>}
+            {!canSave && <Alert tone="warning">질문을 입력하세요.</Alert>}
+            {canSave && draftExpected.size === 0 && (
+              <Alert tone="info">기대 문서가 없으면 답 없음 질문으로 저장합니다.</Alert>
+            )}
             <div style={{ display: 'flex', gap: 'var(--space-2)' }}>
               <Button size="sm" variant="primary" onClick={() => handleSave(gq.id)} disabled={isSaving || !canSave}>
                 저장
@@ -113,7 +117,7 @@ export default function GoldenQueryList({ items, docOptions, isSaving, saveError
             <span>
               {gq.query}{' '}
               <span style={{ color: 'var(--color-text-muted)' }}>
-                ({gq.expected_document_ids.length}개 문서{gq.expected_facts?.length ? `, 기대 사실 ${gq.expected_facts.length}개` : ''})
+                ({gq.expected_document_ids.length === 0 ? '답 없음 질문' : `${gq.expected_document_ids.length}개 문서`}{gq.expected_facts?.length ? `, 기대 사실 ${gq.expected_facts.length}개` : ''})
               </span>
             </span>
             <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1)' }}>

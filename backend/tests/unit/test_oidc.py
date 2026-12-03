@@ -8,7 +8,8 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException
-from jose import jwk, jwt
+import jwt
+from jwt.algorithms import RSAAlgorithm
 
 from app.api.v1.endpoints import auth
 from app.services import oidc
@@ -24,7 +25,7 @@ def _key_pair() -> tuple[str, dict]:
     pem = private.private_bytes(
         serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption(),
     ).decode()
-    public = jwk.construct(pem, "RS256").public_key().to_dict()
+    public = RSAAlgorithm.to_jwk(private.public_key(), as_dict=True)
     return pem, {**public, "kid": "k1", "use": "sig"}
 
 

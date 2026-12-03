@@ -1,6 +1,6 @@
-"""구형 HWP의 병합 칸과 문단 서식(hwp5_structure.py). pyhwp가 만드는 XML 모양을 흉내 낸다."""
+"""구형 HWP의 병합 칸과 문단 서식(hwp5_structure.py). 구형 HWP 읽기(hwp5_reader)가 만드는 XML 모양을 흉내 낸다."""
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 from app.pipeline.adapters import hwp_adapter as hwp
@@ -164,12 +164,7 @@ def test_extract_hwp_fills_line_layout_and_table_spans():
         "</TableBody></TableControl>"
     )
     xml = _doc(_paragraph("1. 과업명", shape="1", inner=table) + _paragraph("본문입니다"))
-    module = MagicMock()
-    module.Hwp5File.return_value.xmlevents.return_value.dump.side_effect = (
-        lambda buf, xml_declaration: buf.write(xml)
-    )
-
-    with patch.dict("sys.modules", {"hwp5": MagicMock(), "hwp5.xmlmodel": module}), \
+    with patch.object(hwp, "read_hwp_tree", return_value=ET.fromstring(xml)), \
          patch.object(hwp, "_hwp_bindata_named", return_value=[]):
         doc = HWPAdapter().extract(Path("a.hwp"), {})
 

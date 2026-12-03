@@ -72,8 +72,34 @@ def _easyocr(image) -> str:
 
         _EASY["r"] = easyocr.Reader(["ko", "en"], gpu=True, verbose=False)
     result = _EASY["r"].readtext(np.asarray(image.convert("RGB")), detail=1, paragraph=False)
-    # 위→아래, 왼→오른쪽으로 줄을 만든다
-    boxes = sorted(((min(p[1] for p in b), min(p[0] for p in b), t) for b, t, _c in result))
+    return _lines_from_boxes((b, t) for b, t, _c in result)
+
+
+_PPOCR = {}
+
+
+def _ppocr_v5(image) -> str:
+    """PaddleOCR PP-OCRv5 한국어 모델(Apache-2.0)을 RapidOCR(Apache-2.0, ONNX Runtime)로 돌린다(2026-12-02).
+    PaddlePaddle 없이 같은 가중치를 쓴다. 설치: pip install "rapidocr>=3.4,<4" onnxruntime"""
+    import numpy as np
+
+    if "r" not in _PPOCR:
+        from rapidocr import LangDet, LangRec, ModelType, OCRVersion, RapidOCR
+
+        # 글자 영역 찾기는 다국어 공용(ch) 모델, 인식은 한국어 모델(mobile만 있다)을 쓴다
+        _PPOCR["r"] = RapidOCR(params={
+            "Det.ocr_version": OCRVersion.PPOCRV5, "Det.lang_type": LangDet.CH, "Det.model_type": ModelType.SERVER,
+            "Rec.ocr_version": OCRVersion.PPOCRV5, "Rec.lang_type": LangRec.KOREAN, "Rec.model_type": ModelType.MOBILE,
+        })
+    result = _PPOCR["r"](np.asarray(image.convert("RGB")))
+    if result.txts is None:
+        return ""
+    return _lines_from_boxes(zip([[tuple(p) for p in box] for box in result.boxes], result.txts))
+
+
+def _lines_from_boxes(items) -> str:
+    """(꼭짓점 상자, 글) 목록을 위→아래, 왼→오른쪽으로 줄로 묶는다."""
+    boxes = sorted(((min(p[1] for p in b), min(p[0] for p in b), t) for b, t in items))
     lines, current, last_y = [], [], None
     for y, x, t in boxes:
         if last_y is not None and abs(y - last_y) > 14:
@@ -87,14 +113,15 @@ def _easyocr(image) -> str:
 
 
 ENGINES = {
-    "tesseract_legacy": lambda im: _tesseract(im, 3, True),         # 현재 운영
+    "tesseract_legacy": lambda im: _tesseract(im, 3, True),         # 이전 운영(2026-11-17까지)
     "tesseract_gray_psm3": lambda im: _tesseract(im, 3, False),     # 이진화 없이
     "tesseract_gray_psm6": lambda im: _tesseract(im, 6, False),     # 단일 블록 가정
-    "tesseract_gray_psm4": lambda im: _tesseract(im, 4, False),     # 단일 열 가변 크기
+    "tesseract_gray_psm4": lambda im: _tesseract(im, 4, False),     # 현재 운영. 단일 열 가변 크기
     "tesseract_gray_psm1": lambda im: _tesseract(im, 1, False),     # 자동 + 방향 감지
     "tesseract_bin_psm6": lambda im: _tesseract(im, 6, True),       # 이진화 + psm6
     "tesseract_bin_psm4": lambda im: _tesseract(im, 4, True),       # 이진화 + psm4
     "easyocr": _easyocr,
+    "ppocr_v5": _ppocr_v5,
 }
 
 

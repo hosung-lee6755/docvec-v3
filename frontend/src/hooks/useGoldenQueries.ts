@@ -53,6 +53,11 @@ export interface GoldenEvalQueryResult {
   facts_found?: string[] | null
   fact_recall?: number | null
   answer_status?: 'DONE' | 'FAILED' | null
+  // 답 없음 질의(기대 문서 없음). 검색 점수가 없고, 답변까지 평가하면 거절했는지(abstained)가 온다
+  unanswerable?: boolean
+  abstained?: boolean | null
+  // 근거의 재순위 최고 점수. 재순위를 끈 컬렉션은 null
+  top_rerank_score?: number | null
   answer?: string | null
   citation_count?: number | null
 }
@@ -69,6 +74,8 @@ export interface GoldenEvalRun {
   mean_mrr: number | null
   with_answers?: boolean
   mean_fact_recall?: number | null
+  // 답 없음 질의 가운데 답을 거절한 비율(답변까지 평가한 실행만)
+  mean_abstain_rate?: number | null
   is_baseline: boolean
   is_regression: boolean | null
   regression: GoldenRegression | null

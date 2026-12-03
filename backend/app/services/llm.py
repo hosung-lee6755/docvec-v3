@@ -1,4 +1,5 @@
 import logging
+import re
 from abc import ABC, abstractmethod
 from typing import TypedDict
 
@@ -35,7 +36,12 @@ class LLMProvider(ABC):
 _TEMPLATE_LEAK_MARKERS = ("<tool_call>", "<|im_start|>", "<|im_end|>", "<|endoftext|>")
 
 
+# 생각 모드를 끈 Qwen3.5도 드물게 빈 <think> 묶음을 앞에 붙인다. 답에서는 뺀다(2026-12-02)
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>\s*", re.DOTALL)
+
+
 def _cut_template_leak(text: str) -> str:
+    text = _THINK_BLOCK_RE.sub("", text)
     positions = [i for i in (text.find(m) for m in _TEMPLATE_LEAK_MARKERS) if i >= 0]
     return text[: min(positions)].rstrip() if positions else text
 
@@ -69,10 +75,12 @@ class LLMServerProvider(LLMProvider):
     12GB GPU를 넘어 Docker VM 전체가 멈출 수 있었다. 추론 서버는 4비트 양자화 모델을 요청이 있을 때
     올리고 `llm_server_keep_alive` 동안 쉬면 내린다."""
 
-    def __init__(self, model_tag: str, transport=None) -> None:
+    def __init__(self, model_tag: str, transport=None, disable_thinking: bool = False) -> None:
         import httpx
 
         self._model_tag = model_tag
+        # 생각 모드가 있는 모델(Qwen3.5)은 끈다. 켜 두면 답 앞에 긴 추론을 쓰느라 느리고 토큰 상한을 넘는다
+        self._disable_thinking = disable_thinking
         self._client = httpx.Client(
             base_url=settings.llm_server_url,
             timeout=settings.llm_server_timeout_seconds,
@@ -80,7 +88,7 @@ class LLMServerProvider(LLMProvider):
         )
 
     def _payload(self, system_prompt: str, messages: list[dict[str, str]], stream: bool) -> dict:
-        return {
+        payload = {
             "model": self._model_tag,
             "messages": [{"role": "system", "content": system_prompt}, *messages],
             "stream": stream,
@@ -92,6 +100,9 @@ class LLMServerProvider(LLMProvider):
                 "num_ctx": settings.llm_server_num_ctx,
             },
         }
+        if self._disable_thinking:
+            payload["think"] = False
+        return payload
 
     def _raise_for_status(self, response) -> None:
         if response.status_code == 404:
@@ -322,6 +333,8 @@ class LLMModelSpec(TypedDict, total=False):
     label: str
     # backend가 "openai_compatible"일 때 추론 서버 주소(예: http://gpu-server:8000/v1)
     base_url: str
+    # 생각 모드가 있는 로컬 모델이면 True. 추론 서버에 생각 모드를 끄라고 보낸다
+    disable_thinking: bool
 
 
 # Curated model set — see plan doc Phase 5-B. "local" 모델은 사내 추론 서버(Ollama)가 돌린다.
@@ -338,6 +351,10 @@ _BUILTIN_MODELS: dict[str, LLMModelSpec] = {
         "backend": "local",
         "label": "Qwen2.5 7B Instruct (로컬)",
     },
+    # Qwen3.5(2026-12-02, Apache 2.0). 생각 모드는 끈다. 배포 때 ollama pull qwen3.5:2b|4b|9b
+    "qwen3.5-2b": {"repo_id": "qwen3.5:2b", "backend": "local", "label": "Qwen3.5 2B (로컬)", "disable_thinking": True},
+    "qwen3.5-4b": {"repo_id": "qwen3.5:4b", "backend": "local", "label": "Qwen3.5 4B (로컬)", "disable_thinking": True},
+    "qwen3.5-9b": {"repo_id": "qwen3.5:9b", "backend": "local", "label": "Qwen3.5 9B (로컬)", "disable_thinking": True},
     "gpt-4o-mini": {
         "repo_id": "gpt-4o-mini",
         "backend": "openai",
@@ -454,7 +471,9 @@ def get_llm_provider(model_key: str, api_key: str | None = None) -> LLMProvider:
 
     if spec["backend"] == "local":
         if model_key not in _local_provider_cache:
-            _local_provider_cache[model_key] = LLMServerProvider(spec["repo_id"])
+            _local_provider_cache[model_key] = LLMServerProvider(
+                spec["repo_id"], disable_thinking=bool(spec.get("disable_thinking")),
+            )
         return _local_provider_cache[model_key]
     if spec["backend"] == "openai_compatible":
         from app.core.config import settings

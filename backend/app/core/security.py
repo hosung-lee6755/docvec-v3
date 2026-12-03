@@ -2,7 +2,8 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import bcrypt
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWTError
 
 from app.core.config import settings
 
@@ -40,7 +41,7 @@ def verify_token(token: str) -> dict[str, Any] | None:
             token, settings.secret_key, algorithms=[settings.algorithm]
         )
         return payload
-    except JWTError:
+    except PyJWTError:
         return None
 
 

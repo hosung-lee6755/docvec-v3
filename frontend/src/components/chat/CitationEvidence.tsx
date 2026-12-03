@@ -89,3 +89,41 @@ function ScoreRow({ label, help, value }: { label: string; help: string; value: 
     </>
   )
 }
+
+// 인용 구절 확인(V1, 2026-12-02). 답변에서 [n]이 붙은 문장의 구절이 n번 발췌문에 실제로 있는지 서버가 글자로 견준 결과다.
+// 인용마다 확인됨·확인 안 됨만 보여 주고, 답변 전체에 등급이나 색 단계를 매기지 않는다.
+export interface QuoteCheck {
+  status: 'chunk' | 'context' | 'unverified'
+  quote?: string | null
+  start?: number | null
+  end?: number | null
+}
+
+const QUOTE_LABELS: Record<QuoteCheck['status'], { text: string; title: string; tone: 'success' | 'neutral' | 'warning' }> = {
+  chunk: { text: '구절 확인됨', title: '답변 문장의 구절이 이 발췌문에 그대로 있습니다. 아래 본문에 표시했습니다.', tone: 'success' },
+  context: { text: '주변 문맥에서 확인', title: '답변 문장의 구절이 이 발췌문 앞뒤 문맥(같은 절)에 있습니다.', tone: 'neutral' },
+  unverified: { text: '구절 확인 안 됨', title: '답변 문장과 같은 구절을 이 발췌문에서 찾지 못했습니다. 뜻을 바꿔 쓴 것일 수 있으니 원문을 확인하세요.', tone: 'warning' },
+}
+
+export function QuoteCheckBadge({ check }: { check?: QuoteCheck | null }) {
+  if (!check) return null
+  const label = QUOTE_LABELS[check.status]
+  if (!label) return null
+  return <Badge tone={label.tone} title={label.title}>{label.text}</Badge>
+}
+
+// 확인된 구절을 발췌문 안에서 강조한다. 범위가 본문과 맞지 않으면(예전 답변 등) 그대로 보여 준다
+export function QuotedText({ text, check }: { text: string; check?: QuoteCheck | null }) {
+  const start = check?.status === 'chunk' ? check.start : null
+  const end = check?.status === 'chunk' ? check.end : null
+  if (start == null || end == null || start < 0 || end > text.length || start >= end || text.slice(start, end) !== check?.quote) {
+    return <>{text}</>
+  }
+  return (
+    <>
+      {text.slice(0, start)}
+      <mark className="user-chat__quote">{text.slice(start, end)}</mark>
+      {text.slice(end)}
+    </>
+  )
+}

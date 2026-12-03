@@ -19,6 +19,8 @@ from app.db.base import Base
 GROUNDING_PASSED = "passed"
 GROUNDING_FAILED = "failed"
 GROUNDING_SKIPPED = "skipped"
+# 근거의 재순위 최고 점수가 컬렉션 기준보다 낮아 답을 만들지 않았다(R4, 2026-12-02)
+GROUNDING_REFUSED = "refused"
 
 
 class AnswerTrace(Base):

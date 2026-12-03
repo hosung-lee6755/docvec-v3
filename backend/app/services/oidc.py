@@ -22,7 +22,8 @@ from dataclasses import dataclass
 from urllib.parse import urlencode
 
 import httpx
-from jose import JWTError, jwt
+import jwt
+from jwt import PyJWK, PyJWTError
 
 from app.core.config import settings
 
@@ -103,7 +104,12 @@ def _take(redis_client, key: str) -> str | None:
     return value.decode("utf-8") if isinstance(value, bytes) else str(value)
 
 
-def _signing_key(jwks: dict, token: str) -> dict:
+def _signing_key(jwks: dict, token: str):
+    """id_token 머리의 kid에 맞는 공개 키. PyJWT가 검증에 쓰는 키 객체로 돌려준다(2026-12-02 python-jose 교체)."""
+    return PyJWK(_signing_jwk(jwks, token)).key
+
+
+def _signing_jwk(jwks: dict, token: str) -> dict:
     header = jwt.get_unverified_header(token)
     if header.get("alg") not in ALLOWED_ALGORITHMS:
         raise OidcError("id_token algorithm is not allowed")
@@ -164,10 +170,8 @@ def complete_login(redis_client, client: httpx.Client, state: str, code: str) ->
         claims = jwt.decode(
             id_token, _signing_key(jwks_response.json(), id_token), algorithms=list(ALLOWED_ALGORITHMS),
             audience=settings.oidc_client_id, issuer=config["issuer"],
-            # access_token을 함께 넘기지 않으므로 at_hash는 비교하지 않는다
-            options={"verify_at_hash": False},
         )
-    except JWTError as exc:
+    except PyJWTError as exc:
         raise OidcError(f"id_token rejected: {exc}") from exc
     if not secrets.compare_digest(str(claims.get("nonce") or ""), pending["nonce"]):
         raise OidcError("nonce mismatch")

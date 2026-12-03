@@ -16,7 +16,7 @@ import {
 } from '../hooks/useChat'
 import { useAnswerStream } from '../hooks/useAnswerStream'
 import { DeepSearchProgress, DeepSearchSteps, DeepSearchToggle } from '../components/chat/DeepSearch'
-import { CitationEvidence, LowOcrBadge } from '../components/chat/CitationEvidence'
+import { CitationEvidence, LowOcrBadge, QuoteCheckBadge, QuotedText } from '../components/chat/CitationEvidence'
 import { CitationLocation } from '../components/chat/CitationLocation'
 import { SourcePlace } from '../components/chat/SourcePlace'
 import { AnswerFeedback } from '../components/chat/AnswerFeedback'
@@ -349,9 +349,9 @@ function ChatMessageBubble({ message: chat }: { message: ChatMessage }) {
 
   return (
     <div className="user-chat__turn">
-      <div className="user-chat__bubble">
+      <div className="user-chat__bubble user-chat__bubble--question">
         <p className="user-chat__label">
-          질문
+          내 질문
           {chat.mode === 'deep' && <Badge tone="neutral">심층 검색</Badge>}
         </p>
         <p style={{ margin: 0 }}>{chat.query}</p>
@@ -440,6 +440,7 @@ function ChatMessageBubble({ message: chat }: { message: ChatMessage }) {
                         <span className="user-chat__cite-index">[{c.index}]</span>
                         <SourcePlace {...c} />
                         <LowOcrBadge evidence={c.evidence} />
+                        <QuoteCheckBadge check={c.quote_check} />
                         <span className="user-chat__spacer" />
                         {c.document_id && (
                           <CitationLocation
@@ -459,7 +460,7 @@ function ChatMessageBubble({ message: chat }: { message: ChatMessage }) {
                           </Button>
                         )}
                       </div>
-                      <p className="user-chat__cite-text">{c.text}</p>
+                      <p className="user-chat__cite-text"><QuotedText text={c.text} check={c.quote_check} /></p>
                       <CitationEvidence evidence={c.evidence} />
                     </div>
                   ))}

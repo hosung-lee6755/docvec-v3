@@ -276,3 +276,12 @@ def test_standard_answer_drops_unrelated_evidence_too():
 
     mixed = [_reranked("hr", 1, 0.0372), _reranked("sales", 1, 0.0001), _hit("table", 1, 5.0)]
     assert [h["document_id"] for h in prune_unrelated(mixed)] == ["hr", "table"]
+
+
+def test_top_rerank_score_reads_only_rerank_scores():
+    from app.services.agentic.deep_search import top_rerank_score
+
+    hits = [{"evidence": {"scores": {"rerank": 0.2}}}, {"evidence": {"scores": {"rerank": 0.7}}}, {"score": 0.9}]
+    assert top_rerank_score(hits) == 0.7
+    assert top_rerank_score([{"score": 0.9, "evidence": {"scores": {"vector": 0.9}}}]) is None
+    assert top_rerank_score([]) is None

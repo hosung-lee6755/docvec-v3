@@ -153,6 +153,14 @@ class Settings(BaseSettings):
     # 메모리 부족으로 실패하고, 같은 GPU를 쓰는 답변 생성은 계속 돈다
     gpu_memory_fraction: float | None = None
     mcp_answer_model: str = "qwen2.5-3b"
+    # 채팅 근거 검색의 권한 판정 위치(2026-12-02, 특허_회피와_기술_최신성_검토 4.1.1 B안).
+    # prefilter: 벡터 DB 검색 요청에 등급·ACL·소유자 조건을 넣는다(기본, 지금까지의 방식).
+    # postfilter: 벡터 DB에는 사용자가 고른 범위와 문서 상태만 넣어 넉넉히 가져오고, 권한은 Postgres로만 판정한다.
+    acl_filter_mode: str = Field("prefilter", pattern="^(prefilter|postfilter)$")
+    # postfilter에서 한 번에 가져올 후보 수는 필요한 수의 이 배수다. 권한 밖 후보가 많아 모자라면
+    # 배수를 두 배씩 늘려 최대 acl_postfilter_max_rounds번까지 다시 가져온다
+    acl_postfilter_fetch_factor: int = Field(5, ge=1, le=50)
+    acl_postfilter_max_rounds: int = Field(3, ge=1, le=6)
     mcp_answer_timeout_seconds: int = 180
     # 심층 검색은 분해, 하위 질문별 검색, 종합을 거쳐 더 오래 걸린다(v3 마일스톤 5)
     mcp_deep_answer_timeout_seconds: int = 300

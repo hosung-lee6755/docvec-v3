@@ -2,7 +2,7 @@
 
 import json
 from datetime import timedelta
-from jose import jwt
+import jwt
 
 import pytest
 from app.core.config import settings

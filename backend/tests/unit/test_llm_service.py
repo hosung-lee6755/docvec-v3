@@ -297,7 +297,7 @@ def test_get_llm_provider_caches_local_model_instances():
     created = []
 
     class FakeServer:
-        def __init__(self, model_tag):
+        def __init__(self, model_tag, disable_thinking=False):
             created.append(model_tag)
 
     with patch.dict(llm._local_provider_cache, {}, clear=True), \
@@ -332,3 +332,35 @@ def test_get_llm_provider_unsupported_backend_raises():
     with patch.object(llm, "LLM_MODEL_REGISTRY", registry):
         with pytest.raises(ValueError, match="Unsupported LLM backend"):
             llm.get_llm_provider("x")
+
+
+# -- Qwen3.5(2026-12-02): 생각 모드를 끈다 -------------------------------------------------
+
+def test_thinking_models_are_asked_not_to_think():
+    calls = []
+    transport = httpx.MockTransport(lambda req: calls.append(req) or _chat_reply("답"))
+    provider = llm.LLMServerProvider("qwen3.5:4b", transport=transport, disable_thinking=True)
+
+    provider.generate("sys", [{"role": "user", "content": "hi"}])
+
+    assert json.loads(calls[0].content)["think"] is False
+
+
+def test_models_without_thinking_get_no_think_field():
+    provider, calls = _server(lambda _req: _chat_reply("답"))
+
+    provider.generate("sys", [{"role": "user", "content": "hi"}])
+
+    assert "think" not in json.loads(calls[0].content)
+
+
+def test_qwen35_models_are_registered_with_thinking_off():
+    for key, tag in (("qwen3.5-2b", "qwen3.5:2b"), ("qwen3.5-4b", "qwen3.5:4b"), ("qwen3.5-9b", "qwen3.5:9b")):
+        spec = llm.LLM_MODEL_REGISTRY[key]
+        assert (spec["repo_id"], spec["backend"], spec.get("disable_thinking")) == (tag, "local", True)
+
+
+def test_leftover_think_block_is_removed_from_the_answer():
+    provider, _ = _server(lambda _req: _chat_reply("<think>\n고민\n</think>\n\n최종 답입니다"))
+
+    assert provider.generate("sys", [{"role": "user", "content": "hi"}]) == "최종 답입니다"

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import GoldenEvalModal from './GoldenEvalModal'
 import type { GoldenEvalRun } from '../hooks/useGoldenQueries'
 
@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   runEval: vi.fn(),
   setBaseline: vi.fn(),
   updateQuery: vi.fn(),
+  createQuery: vi.fn(),
 }))
 
 vi.mock('../hooks/useGoldenQueries', async (importOriginal) => {
@@ -16,7 +17,7 @@ vi.mock('../hooks/useGoldenQueries', async (importOriginal) => {
   return {
     ...actual,
     useGoldenQueries: () => mocks.goldenQueries(),
-    useCreateGoldenQuery: () => ({ mutateAsync: vi.fn(), isPending: false, isError: false }),
+    useCreateGoldenQuery: () => ({ mutateAsync: mocks.createQuery, isPending: false, isError: false }),
     useDeleteGoldenQuery: () => ({ mutate: vi.fn() }),
     useUpdateGoldenQuery: () => mocks.updateQuery(),
     useGoldenEvalRuns: () => mocks.runs(),
@@ -129,5 +130,37 @@ describe('GoldenEvalModal', () => {
     renderModal()
     expect(screen.getAllByText('대기 중').length).toBeGreaterThan(0)
     expect(screen.getAllByText('새 버전 반영').length).toBeGreaterThan(0)
+  })
+
+  it('registers an unanswerable question without expected documents or facts', async () => {
+    mocks.createQuery.mockResolvedValue({})
+    renderModal()
+    fireEvent.change(screen.getByLabelText('새 골든 쿼리 질문'), { target: { value: '사내 대출 한도는?' } })
+    fireEvent.click(screen.getByLabelText(/답 없음 질문/))
+
+    expect(screen.queryByText('기대 문서 선택 (이 컬렉션 내)')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '골든 쿼리 추가' }))
+
+    await waitFor(() => expect(mocks.createQuery).toHaveBeenCalledWith({
+      query: '사내 대출 한도는?', expected_document_ids: [], expected_facts: [],
+    }))
+    await waitFor(() => expect(screen.getByLabelText('새 골든 쿼리 질문')).toHaveValue(''))
+  })
+
+  it('shows the refusal result and refusal rate for unanswerable questions', () => {
+    mocks.runs.mockReturnValue({ data: { items: [run({
+      with_answers: true,
+      mean_abstain_rate: 0.5,
+      results: [{
+        golden_query_id: 'gq-2', query: '사내 대출 한도는?', expected_document_ids: [], retrieved_document_ids: [],
+        precision: null, recall: null, hit: null, unanswerable: true, abstained: true, top_rerank_score: 0.123,
+        answer_status: 'DONE', answer: '찾지 못했습니다.',
+      }],
+    })] } })
+    renderModal()
+
+    expect(screen.getByText('거절함(맞음)')).toBeInTheDocument()
+    expect(screen.getByText('0.123')).toBeInTheDocument()
+    expect(screen.getAllByText('50.0%').length).toBeGreaterThan(0)
   })
 })

@@ -69,6 +69,7 @@ function RunHistoryTable({
             <th scope="col">실행 방식</th>
             <th scope="col">적중률</th>
             <th scope="col">사실 적중률</th>
+            <th scope="col">거절률(답 없음)</th>
             <th scope="col">표시</th>
             <th scope="col"><span className="sr-only">작업</span></th>
           </tr>
@@ -83,6 +84,7 @@ function RunHistoryTable({
                 <td className="ds-cell-muted">{RUN_TRIGGER_LABELS[run.trigger]}</td>
                 <td className="ds-cell-num">{formatPercent(run.mean_hit_rate)}</td>
                 <td className="ds-cell-num">{run.with_answers ? formatPercent(run.mean_fact_recall) : '-'}</td>
+                <td className="ds-cell-num">{run.with_answers ? formatPercent(run.mean_abstain_rate) : '-'}</td>
                 <td>
                   <span style={{ display: 'inline-flex', gap: 'var(--space-1)' }}>
                     {run.is_baseline && <Badge tone="info">기준</Badge>}
@@ -123,6 +125,8 @@ export default function GoldenEvalModal({ collectionId, collectionName, onClose 
   const [newQuery, setNewQuery] = useState('')
   const [newExpectedIds, setNewExpectedIds] = useState<Set<string>>(new Set())
   const [newFacts, setNewFacts] = useState('')
+  // 답 없음 질문: 문서에 근거가 없어 답을 거절해야 맞는 질문. 기대 문서 없이 등록한다
+  const [isUnanswerable, setIsUnanswerable] = useState(false)
   const [withAnswers, setWithAnswers] = useState(false)
   // 비워 두면 컬렉션의 검색 설정 top-k를 따른다.
   const [topKInput, setTopKInput] = useState('')
@@ -141,17 +145,20 @@ export default function GoldenEvalModal({ collectionId, collectionName, onClose 
       return next
     })
 
+  const canAdd = !!newQuery.trim() && (isUnanswerable || newExpectedIds.size > 0)
+
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!newQuery.trim() || newExpectedIds.size === 0) return
+    if (!canAdd) return
     await createGoldenQuery.mutateAsync({
       query: newQuery.trim(),
-      expected_document_ids: Array.from(newExpectedIds),
-      expected_facts: parseExpectedFacts(newFacts),
+      expected_document_ids: isUnanswerable ? [] : Array.from(newExpectedIds),
+      expected_facts: isUnanswerable ? [] : parseExpectedFacts(newFacts),
     })
     setNewQuery('')
     setNewExpectedIds(new Set())
     setNewFacts('')
+    setIsUnanswerable(false)
   }
 
   const filenameFor = (docId: string) => {
@@ -168,7 +175,9 @@ export default function GoldenEvalModal({ collectionId, collectionName, onClose 
     runEval.mutate({ topK: topK.value, withAnswers })
   }
 
-  const factQueryCount = (goldenData?.items ?? []).filter((q) => q.expected_facts?.length).length
+  // 답변까지 평가하면 기대 사실이 있는 질문과 답 없음 질문에 답을 만든다
+  const answerQueryCount = (goldenData?.items ?? [])
+    .filter((q) => q.expected_facts?.length || q.expected_document_ids.length === 0).length
 
   return (
     <Modal
@@ -184,6 +193,7 @@ export default function GoldenEvalModal({ collectionId, collectionName, onClose 
           <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)', margin: 0 }}>
             질문과 "이 질문에는 이 문서가 나와야 한다"는 기대 문서를 등록해두면, 검색 품질을
             정밀도·재현율·적중률·MRR로 측정할 수 있습니다. 기대 문서의 새 버전도 같은 문서로 칩니다.
+            답 없음 질문은 검색 지표에 넣지 않고, 답변까지 평가할 때 답을 거절했는지만 셉니다.
           </p>
 
           <form
@@ -200,6 +210,16 @@ export default function GoldenEvalModal({ collectionId, collectionName, onClose 
               onChange={(e) => setNewQuery(e.target.value)}
               placeholder="예: 에너지 절감 방안이 뭐야?"
             />
+            <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', fontSize: 'var(--text-sm)' }}>
+              <input
+                type="checkbox"
+                checked={isUnanswerable}
+                onChange={(e) => setIsUnanswerable(e.target.checked)}
+              />
+              답 없음 질문 (문서에 근거가 없어 답을 거절해야 맞는 질문입니다. 기대 문서와 사실을 적지 않습니다)
+            </label>
+            {!isUnanswerable && (
+            <>
             <div style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>기대 문서 선택 (이 컬렉션 내)</div>
             <div style={{ maxHeight: 120, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
               {docOptions.map((d) => (
@@ -222,12 +242,14 @@ export default function GoldenEvalModal({ collectionId, collectionName, onClose 
                 <Textarea id={id} rows={2} value={newFacts} onChange={(e) => setNewFacts(e.target.value)} />
               )}
             </Field>
+            </>
+            )}
             <div>
               <Button
                 type="submit"
                 variant="primary"
                 size="sm"
-                disabled={createGoldenQuery.isPending || !newQuery.trim() || newExpectedIds.size === 0}
+                disabled={createGoldenQuery.isPending || !canAdd}
               >
                 골든 쿼리 추가
               </Button>
@@ -274,10 +296,10 @@ export default function GoldenEvalModal({ collectionId, collectionName, onClose 
               <input
                 type="checkbox"
                 checked={withAnswers}
-                disabled={factQueryCount === 0}
+                disabled={answerQueryCount === 0}
                 onChange={(e) => setWithAnswers(e.target.checked)}
               />
-              답변까지 평가 (기대 사실이 있는 질문 {factQueryCount}개, 질문마다 답을 만들어 시간이 걸립니다)
+              답변까지 평가 (기대 사실이 있거나 답 없음인 질문 {answerQueryCount}개, 질문마다 답을 만들어 시간이 걸립니다)
             </label>
             <Button
               variant="primary"

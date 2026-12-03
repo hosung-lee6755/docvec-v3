@@ -12,7 +12,8 @@ python = "^3.11"
 fastapi = "^0.115.0"
 uvicorn = {extras = ["standard"], version = "^0.32.0"}
 python-multipart = "^0.0.17"
-websockets = "^13.1"
+# Docling 2.155가 websockets 14~17을 요구한다(2026-12-02). 앱은 WebSocket을 쓰지 않고 uvicorn이 읽기만 한다
+websockets = ">=13.1,<18.0"
 
 # Database
 sqlalchemy = {extras = ["asyncio"], version = "^2.0.36"}
@@ -26,8 +27,10 @@ redis = {extras = ["hiredis"], version = "^5.2.0"}
 flower = "^2.0.1"
 
 # Auth
-python-jose = {extras = ["cryptography"], version = "^3.3.0"}
-passlib = {extras = ["bcrypt"], version = "^1.7.4"}
+# JWT는 PyJWT로 만든다(2026-12-02, 릴리스가 드문 python-jose에서 교체). 비밀번호 해시는 bcrypt를 직접 쓴다
+# (passlib은 코드에서 쓰지 않았고 유지보수가 멈췄다)
+pyjwt = {extras = ["crypto"], version = "^2.10.1"}
+bcrypt = "^5.0.0"
 cryptography = "^44.0.0"
 
 # Pydantic / Settings
@@ -55,10 +58,8 @@ pillow = "^11.0.0"
 pytesseract = "^0.3.13"
 
 # Text processing
-langdetect = "^1.0.9"
 regex = "^2024.11.6"
-rank-bm25 = "^0.2.2"
-kiwipiepy = "^0.23.2"
+kiwipiepy = "^0.25.1"
 
 # UUID v7
 uuid6 = "^2024.1.12"
@@ -68,7 +69,6 @@ httpx = "^0.28.0"
 
 # Logging
 structlog = "^24.4.0"
-pyhwp = "^0.1b15"
 mammoth = "^1.12.0"
 playwright = "^1.61.0"
 ldap3 = "^2.9.1"
@@ -95,7 +95,7 @@ anthropic = "^0.40.0"
 # Docling 도입 설계서(2026-07-23) Phase 1 — PDF 전용 대체 파서(TableFormer 표
 # 구조 인식 + EasyOCR 한국어). torch에 의존하므로 다른 임베딩 의존성과 같은
 # 그룹(worker 이미지에만 설치, api 이미지는 --without embed로 계속 제외).
-docling = "^2.0.0"
+docling = "^2.155.0"
 easyocr = "^1.7.0"
 
 [build-system]

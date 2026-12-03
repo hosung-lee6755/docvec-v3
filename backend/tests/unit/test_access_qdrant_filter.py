@@ -131,3 +131,27 @@ def test_visibility_filter_agrees_with_can_view(client):
 def test_visibility_filter_without_collections_shows_only_own(client):
     ctx = AccessContext.create(U, [], "Confidential", [G])
     assert _visible_unscoped(client, ctx) == {"mine_conf_acl", "mine_elsewhere"}
+
+
+# -- 권한 사후 필터(B안, 2026-12-02) --------------------------------------------------------
+
+def _keys_in(flt) -> set[str]:
+    """필터 안의 모든 조건 키(중첩 포함)."""
+    found: set[str] = set()
+    for part in (flt.must or []) + (flt.should or []) + (flt.must_not or []):
+        if hasattr(part, "key"):
+            found.add(part.key)
+        else:
+            found |= _keys_in(part)
+    return found
+
+
+def test_scope_filter_carries_no_user_permission_condition():
+    from app.services.access_policy import qdrant_scope_filter
+
+    scoped = qdrant_scope_filter(["c1", "c2"])
+    unscoped = qdrant_scope_filter(None)
+
+    # 사용자가 고른 범위(컬렉션)와 문서 상태(끈 청크, 이전 판)만 건다. 등급·ACL·소유자 조건은 없다
+    assert _keys_in(scoped) == {"collection_id", "disabled", "lifecycle"}
+    assert _keys_in(unscoped) == {"disabled", "lifecycle"}

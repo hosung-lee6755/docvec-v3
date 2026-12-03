@@ -44,8 +44,26 @@ function RegressionBanner({ run }: { run: GoldenEvalRun }) {
   )
 }
 
+// 답 없음 질문: 답을 거절했으면 맞다. 답을 했다면 근거 없이 지어냈을 수 있으니 답을 펼쳐 본다
+function Abstention({ result }: { result: GoldenEvalQueryResult }) {
+  if (result.answer_status === 'FAILED') return <span>답을 만들지 못했습니다</span>
+  if (result.abstained == null) return <span className="ds-cell-muted">-</span>
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}>
+      <span>{result.abstained ? '거절함(맞음)' : '답함(확인 필요)'}</span>
+      {result.answer && (
+        <details>
+          <summary style={{ cursor: 'pointer', fontSize: 'var(--text-xs)' }}>답 보기</summary>
+          <p style={{ margin: 'var(--space-1) 0 0', whiteSpace: 'pre-wrap', fontSize: 'var(--text-xs)' }}>{result.answer}</p>
+        </details>
+      )}
+    </div>
+  )
+}
+
 // 답변까지 평가한 실행의 질문별 결과. 놓친 사실을 먼저 보여 주고, 답 본문은 펼쳐서 본다.
 function AnswerFacts({ result }: { result: GoldenEvalQueryResult }) {
+  if (result.unanswerable) return <Abstention result={result} />
   if (!result.expected_facts?.length) return <span className="ds-cell-muted">기대 사실 없음</span>
   if (result.answer_status === 'FAILED') return <span>답을 만들지 못했습니다</span>
   const found = new Set(result.facts_found ?? [])
@@ -83,6 +101,7 @@ export default function GoldenRunDetail({ run, filenameFor }: GoldenRunDetailPro
         <Stat label="적중률(Hit rate)" value={formatPercent(run.mean_hit_rate)} />
         <Stat label="MRR" value={formatPercent(run.mean_mrr)} />
         {run.with_answers && <Stat label="사실 적중률(답변)" value={formatPercent(run.mean_fact_recall)} />}
+        {run.with_answers && <Stat label="거절률(답 없음 질문)" value={formatPercent(run.mean_abstain_rate)} />}
       </StatStrip>
       <div className="ds-table-wrap" style={{ maxHeight: 220, overflowY: 'auto' }}>
         <table className="ds-table ds-table--compact" aria-label="질문별 평가 결과">
@@ -93,8 +112,9 @@ export default function GoldenRunDetail({ run, filenameFor }: GoldenRunDetailPro
               <th scope="col">첫 적중 순위</th>
               <th scope="col">Precision</th>
               <th scope="col">Recall</th>
+              <th scope="col">재순위 최고 점수</th>
               <th scope="col">기대/조회 문서</th>
-              {run.with_answers && <th scope="col">답변의 기대 사실</th>}
+              {run.with_answers && <th scope="col">답변의 기대 사실 또는 거절</th>}
             </tr>
           </thead>
           <tbody>
@@ -104,10 +124,11 @@ export default function GoldenRunDetail({ run, filenameFor }: GoldenRunDetailPro
                   {r.query}
                   {r.masked && <span className="ds-cell-sub">권한 밖 문서가 있어 점수를 가렸습니다</span>}
                 </td>
-                <td>{HIT_LABEL[hitKey(r.hit)]}</td>
+                <td>{r.unanswerable ? '답 없음' : HIT_LABEL[hitKey(r.hit)]}</td>
                 <td className="ds-cell-num">{r.first_hit_rank ?? '-'}</td>
                 <td className="ds-cell-num">{formatPercent(r.precision)}</td>
                 <td className="ds-cell-num">{formatPercent(r.recall)}</td>
+                <td className="ds-cell-num">{r.top_rerank_score == null ? '-' : r.top_rerank_score.toFixed(3)}</td>
                 <td className="ds-cell-muted">
                   기대: {r.expected_document_ids.map(filenameFor).join(', ')}
                   <br />조회: {r.retrieved_document_ids.map(filenameFor).join(', ') || '—'}

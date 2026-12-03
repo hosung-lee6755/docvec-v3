@@ -80,17 +80,14 @@ def test_hwpx_to_html_top_level_table():
 
 
 def _fake_hwp5(xml: str, *, fail: Exception | None = None):
-    """pyhwp의 Hwp5File(path).xmlevents(embedbin=False).dump(buf) 를 흉내 낸다. hwp5html 은 None 으로 막아
-    재구성 HTML이 그 XSLT를 다시 부르면 ImportError 로 드러나게 한다."""
-    def make(_path):
-        def dump(buf, **_kw):
-            if fail is not None:
-                raise fail
-            buf.write(xml.encode("utf-8"))
-        return SimpleNamespace(xmlevents=lambda **_kw: SimpleNamespace(dump=dump))
+    """구형 HWP 읽기(hwp_adapter.read_hwp_tree)가 이 XML 모델을 돌려주게 한다(2026-12-02 pyhwp 대체 뒤)."""
+    from xml.etree import ElementTree as ET
 
-    xmlmodel = SimpleNamespace(Hwp5File=make)
-    return {"hwp5": MagicMock(), "hwp5.hwp5html": None, "hwp5.xmlmodel": xmlmodel}
+    from app.pipeline.adapters import hwp_adapter
+
+    if fail is not None:
+        return patch.object(hwp_adapter, "read_hwp_tree", side_effect=fail)
+    return patch.object(hwp_adapter, "read_hwp_tree", return_value=ET.fromstring(xml))
 
 
 def _para(text: str, inner: str = "") -> str:
@@ -113,7 +110,7 @@ def test_hwp_to_html_draws_paragraphs_and_tables_in_document_order_without_xslt(
            + _para("&lt;script&gt;머리&lt;/script&gt;") + _para("표 앞", table) + _para("  ") + _para("끝")
            + "</Section></BodyText></HwpDoc>")
 
-    with patch.dict("sys.modules", _fake_hwp5(xml)):
+    with _fake_hwp5(xml):
         html = ps._hwp_to_html(b"raw-hwp")
 
     assert html.startswith("<!doctype html>")
@@ -133,7 +130,7 @@ def test_hwp_to_html_breaks_lines_between_paragraphs_of_one_cell():
     xml = ("<HwpDoc><BodyText>" + _para("", "<TableControl><TableBody><TableRow>" + cell
            + "</TableRow></TableBody></TableControl>") + "</BodyText></HwpDoc>")
 
-    with patch.dict("sys.modules", _fake_hwp5(xml)):
+    with _fake_hwp5(xml):
         html = ps._hwp_to_html(b"raw-hwp")
 
     # 칸 안 문단 구분자(" / ")는 추출 글에만 쓰는 표시라 미리보기에는 줄바꿈으로 그린다
@@ -150,7 +147,7 @@ def test_hwp_to_html_cleans_temp_file():
         return f
 
     xml = "<HwpDoc><BodyText>" + _para("본문") + "</BodyText></HwpDoc>"
-    with patch.dict("sys.modules", _fake_hwp5(xml)), patch.object(ps.tempfile, "NamedTemporaryFile", tracking):
+    with _fake_hwp5(xml), patch.object(ps.tempfile, "NamedTemporaryFile", tracking):
         ps._hwp_to_html(b"raw-hwp")
 
     assert created and not __import__("os").path.exists(created[0])
@@ -166,7 +163,7 @@ def test_hwp_to_html_removes_temp_file_when_transform_fails():
         created.append(f.name)
         return f
 
-    with patch.dict("sys.modules", modules), patch.object(ps.tempfile, "NamedTemporaryFile", tracking):
+    with modules, patch.object(ps.tempfile, "NamedTemporaryFile", tracking):
         with pytest.raises(RuntimeError, match="bad hwp"):
             ps._hwp_to_html(b"raw")
 

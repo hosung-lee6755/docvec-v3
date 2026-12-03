@@ -12,10 +12,12 @@ export interface SearchSettings {
   // Parent Retrieval: 채팅 답변 때 근거 청크의 같은 상위 절 앞뒤 청크를 함께 넘긴다
   parent_context: boolean
   vector_weight: number
+  // 근거의 재순위 최고 점수가 이보다 낮으면 답하지 않는다(0이면 끔, R4)
+  min_rerank_score: number
 }
 
 export const DEFAULT_SEARCH_SETTINGS: SearchSettings = {
-  mode: 'hybrid', top_k: 5, rerank: true, diversify: false, vector_weight: 0.6, parent_context: true,
+  mode: 'hybrid', top_k: 5, rerank: true, diversify: false, vector_weight: 0.6, parent_context: true, min_rerank_score: 0.1,
 }
 
 export interface Collection {

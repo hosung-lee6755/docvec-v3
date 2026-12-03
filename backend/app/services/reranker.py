@@ -1,13 +1,22 @@
 import logging
 import threading
+import time
+
+from app.services.model_loading import MODEL_LOAD_LOCK
 
 logger = logging.getLogger(__name__)
 
 _MODEL_NAME = "BAAI/bge-reranker-v2-m3"
+# 적재에 실패하면 이만큼 쉬었다가 다시 올려 본다. 요청마다 다시 올리면 실패가 되풀이될 때 검색이 느려지고,
+# 한 번 실패로 끝까지 포기하면 워커를 다시 띄울 때까지 재순위가 조용히 빠진다(2026-12-02 골든 평가에서 실제로 겪었다)
+_RETRY_SECONDS = 120.0
 
 _reranker = None
-_load_failed = False
-_load_lock = threading.Lock()
+_retry_at = 0.0
+
+
+def _now() -> float:
+    return time.monotonic()
 
 
 def _has_gpu() -> bool:
@@ -20,25 +29,27 @@ def _has_gpu() -> bool:
 
 
 def _get_reranker():
-    """Lazy singleton. Loading can fail (download error, OOM) — in that case
-    we permanently fall back to the hybrid ordering for this process instead
-    of retrying every request.
+    """Lazy singleton. 적재에 실패하면(내려받기 오류, 메모리 부족, 동시 적재) 그동안은 하이브리드 순서를 그대로
+    쓰고, _RETRY_SECONDS 뒤 다음 요청에서 다시 올려 본다.
 
     fp16은 GPU에서만 켠다. 채팅은 worker-embed 한 프로세스에서 LLM·임베딩과 함께 돌아 fp32(약 2.1GB)면
     12GB GPU가 빠듯하다. fp16은 메모리를 반으로 줄이고 순위는 거의 같다. CPU(api 컨테이너의 검색 화면)는
     fp16을 가속하지 못해 쌍 하나에 약 8.7초가 걸리므로 fp32를 유지한다."""
-    global _reranker, _load_failed
-    # 워커 시작 때 미리 올리는 스레드(warm_up_in_background)와 첫 작업이 겹쳐도 한 번만 올린다
-    with _load_lock:
-        if _reranker is None and not _load_failed:
+    global _reranker, _retry_at
+    # 워커 시작 때 미리 올리는 스레드(warm_up_in_background)와 첫 작업의 임베딩 적재가 겹치지 않게 한 잠금을 쓴다
+    with MODEL_LOAD_LOCK:
+        if _reranker is None and _now() >= _retry_at:
             try:
                 from FlagEmbedding import FlagReranker
 
                 _reranker = FlagReranker(_MODEL_NAME, use_fp16=_has_gpu())
                 logger.info("cross-encoder reranker loaded", extra={"model": _MODEL_NAME})
             except Exception:
-                logger.exception("reranker load failed; hybrid ordering will be used as-is")
-                _load_failed = True
+                _retry_at = _now() + _RETRY_SECONDS
+                logger.exception(
+                    "reranker load failed; hybrid ordering is used until the retry",
+                    extra={"retry_in_seconds": _RETRY_SECONDS},
+                )
     return _reranker
 
 
