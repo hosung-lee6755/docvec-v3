@@ -9,6 +9,18 @@ export const apiClient = axios.create({
 // Shared in-flight refresh promise to prevent N parallel refresh calls
 let refreshPromise: Promise<string> | null = null
 
+type AuthUser = NonNullable<ReturnType<typeof useAuthStore.getState>['user']>
+
+/** 토큰 주인의 사용자 정보. 읽지 못하면 null(그때는 화면의 사용자 정보를 그대로 둔다). */
+async function fetchTokenOwner(token: string): Promise<AuthUser | null> {
+  try {
+    const { data } = await axios.get<AuthUser>('/api/v1/auth/me', { headers: { Authorization: `Bearer ${token}` } })
+    return data?.id ? data : null
+  } catch {
+    return null
+  }
+}
+
 async function refreshAccessToken(): Promise<string> {
   const state = useAuthStore.getState()
   const user = state.user
@@ -20,7 +32,11 @@ async function refreshAccessToken(): Promise<string> {
 
   try {
     const { data } = await axios.post('/api/v1/auth/refresh', {}, { withCredentials: true })
-    state.setAuth(user, data.access_token)
+    // 로그인 유지 쿠키는 같은 브라우저의 모든 탭이 함께 쓴다. 다른 탭에서 다른 계정으로 로그인했으면 새 토큰은
+    // 그 계정 것이므로, 화면의 사용자 정보도 새 토큰의 주인으로 맞춘다. 예전에는 관리자로 보이는 탭이
+    // 조회자 토큰으로 요청해 원문 보기가 거절됐다(2026-12-03)
+    const owner = await fetchTokenOwner(data.access_token)
+    state.setAuth(owner ?? user, data.access_token)
     return data.access_token
   } catch (error) {
     state.clearAuth()

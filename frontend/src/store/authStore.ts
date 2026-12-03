@@ -59,3 +59,16 @@ export const useAuthStore = create<AuthState>()(
     },
   ),
 )
+
+const AUTH_STORAGE_KEY = 'docvec-auth'
+
+// 다른 탭에서 로그인하거나 로그아웃하면 이 탭도 같은 계정으로 맞춘다. 같은 브라우저의 탭은 로그인 유지 쿠키를
+// 함께 써서 한 계정으로만 서버에 요청할 수 있는데, 화면만 예전 계정으로 남아 있었다(2026-12-03)
+export function syncAuthFromStorageEvent(event: StorageEvent): void {
+  if (event.key !== AUTH_STORAGE_KEY) return
+  void useAuthStore.persist.rehydrate()
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', syncAuthFromStorageEvent)
+}

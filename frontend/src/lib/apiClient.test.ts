@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import axios, { type AxiosAdapter, type AxiosResponse, type InternalAxiosRequestConfig } from 'axios'
 import { apiClient } from './apiClient'
 import { useAuthStore } from '../store/authStore'
@@ -348,5 +348,72 @@ describe('apiClient interceptors', () => {
 
       expect(state.isAuthenticated).toBe(false)
     })
+  })
+})
+
+describe('token refresh follows the owner of the new token', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    useAuthStore.setState({ user: null, accessToken: null, isAuthenticated: false })
+  })
+
+  it('replaces the shown user when another tab logged in with a different account', async () => {
+    // 관리자로 보이던 탭이 같은 브라우저의 다른 탭에서 조회자로 로그인한 쿠키로 토큰을 새로 받는 경우
+    useAuthStore.setState({
+      user: { id: 'admin', email: 'admin@test.com', username: 'admin', role: 'admin' },
+      accessToken: 'expired', isAuthenticated: true,
+    })
+    vi.spyOn(axios, 'post').mockResolvedValue({ data: { access_token: 'viewer-token' } })
+    vi.spyOn(axios, 'get').mockResolvedValue({ data: { id: 'viewer', email: 'v@test.com', username: 'viewer', role: 'viewer' } })
+    const originalAdapter = apiClient.defaults.adapter
+    let calls = 0
+    apiClient.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      calls += 1
+      const status = calls === 1 ? 401 : 200
+      if (status === 401) {
+        const error = new axios.AxiosError('unauthorized', '401', config, null, {
+          status, data: {}, statusText: '', headers: {}, config,
+        } as AxiosResponse)
+        throw error
+      }
+      return { status, data: {}, statusText: 'OK', headers: {}, config } as AxiosResponse
+    }
+
+    try {
+      await apiClient.get('/protected')
+    } finally {
+      apiClient.defaults.adapter = originalAdapter
+    }
+
+    const state = useAuthStore.getState()
+    expect(state.accessToken).toBe('viewer-token')
+    expect(state.user?.role).toBe('viewer')
+  })
+
+  it('keeps the shown user when the owner cannot be read', async () => {
+    const admin = { id: 'admin', email: 'admin@test.com', username: 'admin', role: 'admin' }
+    useAuthStore.setState({ user: admin, accessToken: 'expired', isAuthenticated: true })
+    vi.spyOn(axios, 'post').mockResolvedValue({ data: { access_token: 'new-token' } })
+    vi.spyOn(axios, 'get').mockRejectedValue(new Error('network'))
+    const originalAdapter = apiClient.defaults.adapter
+    let calls = 0
+    apiClient.defaults.adapter = async (config: InternalAxiosRequestConfig) => {
+      calls += 1
+      if (calls === 1) {
+        throw new axios.AxiosError('unauthorized', '401', config, null, {
+          status: 401, data: {}, statusText: '', headers: {}, config,
+        } as AxiosResponse)
+      }
+      return { status: 200, data: {}, statusText: 'OK', headers: {}, config } as AxiosResponse
+    }
+
+    try {
+      await apiClient.get('/protected')
+    } finally {
+      apiClient.defaults.adapter = originalAdapter
+    }
+
+    expect(useAuthStore.getState().user).toEqual(admin)
+    expect(useAuthStore.getState().accessToken).toBe('new-token')
   })
 })
