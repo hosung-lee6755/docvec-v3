@@ -157,6 +157,8 @@ class Settings(BaseSettings):
     # prefilter: 벡터 DB 검색 요청에 등급·ACL·소유자 조건을 넣는다(기본, 지금까지의 방식).
     # postfilter: 벡터 DB에는 사용자가 고른 범위와 문서 상태만 넣어 넉넉히 가져오고, 권한은 Postgres로만 판정한다.
     acl_filter_mode: str = Field("prefilter", pattern="^(prefilter|postfilter)$")
+    # 관리자가 승인한 민감정보 원문 열람이 유지되는 시간(2026-12-03, 조회자 열람 요청)
+    pii_reveal_grant_hours: int = Field(24, ge=1, le=168)
     # postfilter에서 한 번에 가져올 후보 수는 필요한 수의 이 배수다. 권한 밖 후보가 많아 모자라면
     # 배수를 두 배씩 늘려 최대 acl_postfilter_max_rounds번까지 다시 가져온다
     acl_postfilter_fetch_factor: int = Field(5, ge=1, le=50)

@@ -18,6 +18,20 @@ vi.mock('../../store/authStore', () => ({
   useAuthStore: (select: (s: { user: { role: string } }) => unknown) => select({ user: { role } }),
 }))
 
+type RevealRequest = { status: string; reason: string; created_at: string; expires_at: string | null; decision_note: string | null }
+let revealStatus: { can_reveal: boolean; request: RevealRequest | null } = { can_reveal: true, request: null }
+const requestMutate = vi.fn()
+
+vi.mock('../../hooks/usePiiReveal', () => ({
+  usePiiRevealStatus: () => ({ data: revealStatus, isError: false }),
+  useRequestPiiReveal: () => ({ mutate: requestMutate, isPending: false, isError: false }),
+}))
+
+const revealRequest = (extra: Partial<RevealRequest>): RevealRequest => ({
+  status: 'pending', reason: '전화번호가 실제 번호인지 확인', created_at: '2026-12-03T01:00:00Z',
+  expires_at: null, decision_note: null, ...extra,
+})
+
 vi.mock('../../hooks/useDocumentStructure', () => {
   const idle = { mutate: vi.fn(), isPending: false, isError: false }
   return {
@@ -33,6 +47,8 @@ vi.mock('../../hooks/useDocumentStructure', () => {
 describe('PiiDetectionsTab bulk actions', () => {
   beforeEach(() => {
     role = 'admin'
+    revealStatus = { can_reveal: true, request: null }
+    requestMutate.mockReset()
     detections = [detection('d-1'), detection('d-2', { approved_by: 'u-1' })]
     bulkMutate.mockReset()
     revealAllMutate.mockReset()
@@ -101,12 +117,50 @@ describe('PiiDetectionsTab bulk actions', () => {
     )
   })
 
-  it('shows the original-text buttons only to administrators', () => {
-    role = 'user'
+  it('hides originals from other users until an administrator approves their request', () => {
+    role = 'viewer'
+    revealStatus = { can_reveal: false, request: null }
     render(<PiiDetectionsTab documentId="doc-1" />)
 
     expect(screen.queryByRole('button', { name: '전체 원문 보기' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '전체 숨기기' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('columnheader', { name: '원문' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '전체 승인' })).toBeInTheDocument()
+    const submit = screen.getByRole('button', { name: '원문 열람 요청' })
+    expect(submit).toBeDisabled()
+
+    fireEvent.change(screen.getByLabelText('열람 사유'), { target: { value: '  고객 연락처 확인이 필요합니다  ' } })
+    fireEvent.click(submit)
+
+    expect(requestMutate).toHaveBeenCalledWith(
+      { documentId: 'doc-1', reason: '고객 연락처 확인이 필요합니다' }, expect.anything(),
+    )
+  })
+
+  it('tells the requester that the request is waiting for approval', () => {
+    role = 'viewer'
+    revealStatus = { can_reveal: false, request: revealRequest({}) }
+    render(<PiiDetectionsTab documentId="doc-1" />)
+
+    expect(screen.getByText(/관리자가 승인하면 이 화면에 원문 보기 단추가 생깁니다/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '원문 열람 요청' })).not.toBeInTheDocument()
+  })
+
+  it('opens the original-text buttons while an approval is active', () => {
+    role = 'viewer'
+    revealStatus = { can_reveal: true, request: revealRequest({ status: 'approved', expires_at: '2026-12-04T01:00:00Z' }) }
+    render(<PiiDetectionsTab documentId="doc-1" />)
+
+    expect(screen.getByRole('button', { name: '전체 원문 보기' })).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: '원문 보기' })).toHaveLength(2)
+    expect(screen.getByText(/관리자 승인으로 .*까지 이 문서의 민감정보 원문을 볼 수 있습니다/)).toBeInTheDocument()
+  })
+
+  it('shows why a request was rejected and lets the user ask again', () => {
+    role = 'viewer'
+    revealStatus = { can_reveal: false, request: revealRequest({ status: 'rejected', decision_note: '사유가 부족합니다' }) }
+    render(<PiiDetectionsTab documentId="doc-1" />)
+
+    expect(screen.getByText('관리자가 지난 요청을 반려했습니다. 사유: 사유가 부족합니다')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '원문 열람 요청' })).toBeInTheDocument()
   })
 })

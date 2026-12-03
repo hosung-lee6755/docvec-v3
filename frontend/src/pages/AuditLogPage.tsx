@@ -42,11 +42,17 @@ const ACTION_LABELS: Record<string, string> = {
   'access_token.create': '외부 에이전트 토큰 발급',
   'access_token.revoke': '외부 에이전트 토큰 회수',
   'mcp.tool_call': '외부 에이전트 도구 호출',
+  'pii.reveal': '민감정보 원문 열람',
+  'pii.reveal_request': '민감정보 열람 요청',
+  'pii.reveal_request.approve': '민감정보 열람 승인',
+  'pii.reveal_request.reject': '민감정보 열람 반려',
+  'pii.reveal_request.revoke': '민감정보 열람 회수',
 }
 
 // 원문이나 추적 기록을 열어 본 행. 누가 무엇을 봤는지 확인해야 하므로 주의 색을 쓴다.
 const EXPOSURE_ACTIONS = new Set([
   'document.preview', 'document.download', 'collection.export', 'answer_trace.view', 'governance.report_download',
+  'pii.reveal',
 ])
 
 function rowClassName(row: AuditLogItem): string | undefined {

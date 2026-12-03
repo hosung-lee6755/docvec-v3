@@ -11,6 +11,8 @@ export type NotificationKind =
   | 'inquiry_created'
   | 'inquiry_replied'
   | 'inquiry_followup'
+  | 'pii_reveal_requested'
+  | 'pii_reveal_decided'
 
 export interface AppNotification {
   id: string

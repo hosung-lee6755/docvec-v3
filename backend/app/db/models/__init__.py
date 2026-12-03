@@ -39,6 +39,7 @@ from app.db.models.source_connector import ConnectorRun, SourceConnector, Source
 from app.db.models.access_token import PersonalAccessToken
 from app.db.models.notification import Notification
 from app.db.models.inquiry import Inquiry, InquiryMessage
+from app.db.models.pii_reveal_request import PiiRevealRequest
 from app.db.models.document_dictionary_exclusion import DocumentDictionaryExclusion
 
 __all__ = [

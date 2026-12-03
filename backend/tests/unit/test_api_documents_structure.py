@@ -250,7 +250,7 @@ async def test_pii_reveal_requires_admin_and_existing_original(db_session):  # n
     with_secret = await _pii(db_session, doc, run, original="비밀")
     without_secret = await _pii(db_session, doc, run)
 
-    # 문서 소유자(viewer)라도 전역 admin이 아니면 거부 — 문서 존재 확인보다 먼저 막는다
+    # 문서 소유자(viewer)라도 관리자가 아니고 승인받은 열람 요청이 없으면 거부한다(2026-12-03 열람 요청 도입)
     await assert_http_error(st.reveal_pii_detection(doc.id, with_secret.id, db_session, owner_user()), 403)
     await assert_http_error(st.reveal_pii_detection(uuid4(), with_secret.id, db_session, admin_user()), 404)
     await assert_http_error(st.reveal_pii_detection(doc.id, uuid4(), db_session, admin_user()), 404)

@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from app.api.v1.endpoints import access_tokens, admin, answer_traces, auth, connectors, chat, cleaning_rules, collections, dictionary, documents, golden_queries, governance, groups, inquiries, notifications, projects, search, stats, user_accounts, users, workflows
+from app.api.v1.endpoints import access_tokens, admin, answer_traces, auth, connectors, chat, cleaning_rules, collections, dictionary, documents, golden_queries, governance, groups, inquiries, notifications, pii_reveal_requests, projects, search, stats, user_accounts, users, workflows
 
 from app.mcp import server as mcp_server
 
@@ -13,6 +13,7 @@ api_router.include_router(connectors.router, tags=["admin"])
 api_router.include_router(access_tokens.router, tags=["access-tokens"])
 api_router.include_router(notifications.router, tags=["notifications"])
 api_router.include_router(inquiries.router, prefix="/inquiries", tags=["inquiries"])
+api_router.include_router(pii_reveal_requests.router, prefix="/pii-reveal-requests", tags=["pii"])
 api_router.include_router(mcp_server.router, tags=["mcp"])
 api_router.include_router(dictionary.router, tags=["admin"])
 api_router.include_router(cleaning_rules.router, tags=["admin"])

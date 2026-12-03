@@ -19,6 +19,8 @@ KIND_SYNC_FAILED = "sync_failed"
 KIND_INQUIRY_CREATED = "inquiry_created"
 KIND_INQUIRY_REPLIED = "inquiry_replied"
 KIND_INQUIRY_FOLLOWUP = "inquiry_followup"
+KIND_PII_REVEAL_REQUESTED = "pii_reveal_requested"
+KIND_PII_REVEAL_DECIDED = "pii_reveal_decided"
 
 
 class Notification(Base):

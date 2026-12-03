@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from app.api.v1.deps import get_current_user, require_admin
+from app.api.v1.deps import get_current_user
 from app.api.v1.endpoints.documents.processing import _resolve_tab_run_id
 from app.api.v1.permissions import (
     check_document_access,
@@ -436,15 +436,16 @@ async def reveal_all_pii_detections(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """민감정보 탭의 원문을 한 번에 연다. 한 건씩 열 때와 같이 전역 admin 만 쓸 수 있고, 연 탐지마다 감사 로그를 남긴다.
-    원문이 저장되지 않은 탐지는 결과에서 빠진다."""
+    """민감정보 탭의 원문을 한 번에 연다. 한 건씩 열 때와 같은 규칙(관리자, 또는 승인받은 열람 요청)을 쓰고,
+    연 탐지마다 감사 로그를 남긴다. 원문이 저장되지 않은 탐지는 결과에서 빠진다."""
     from app.core import crypto
-
-    require_admin(current_user)
+    from app.services.pii_reveal import ensure_can_reveal
 
     doc = await db.scalar(select(Document).where(Document.id == document_id))
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
+    grant = await ensure_can_reveal(db, doc, current_user)
+    audit_detail = {"request_id": str(grant.id)} if grant else None
 
     _, detections = await _tab_pii_detections(db, doc)
     values: dict[str, str] = {}
@@ -454,7 +455,7 @@ async def reveal_all_pii_detections(
         values[str(detection.id)] = crypto.decrypt_secret(detection.original_encrypted)
         log_audit(
             db, str(current_user.id), "pii.reveal",
-            resource_type="pii_detection", resource_id=str(detection.id),
+            resource_type="pii_detection", resource_id=str(detection.id), detail=audit_detail,
         )
     await db.commit()
     return {"values": values}
@@ -471,18 +472,18 @@ async def reveal_pii_detection(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """민감정보 원문 열람 — 문서별 editor 권한이 아니라 전역 admin 롤로 게이팅한다
-    (9c에서 만든 목록/승인/반려 엔드포인트는 그대로 두고, 원문 노출만 별도 엔드포인트로
-    분리해 PiiDetectionsResponse가 여전히 original_encrypted를 절대 반환하지 않는다는
-    보안 보장을 유지한다). 모든 열람은 감사 로그에 남긴다."""
+    """민감정보 원문 열람. 전역 관리자, 또는 이 문서에 대한 열람 요청을 관리자에게 승인받아 아직 유효한
+    사용자만 본다(2026-12-03, services/pii_reveal.py). 목록/승인/반려 엔드포인트는 그대로 두고 원문 노출만
+    이 엔드포인트로 분리해, PiiDetectionsResponse가 original_encrypted를 절대 반환하지 않는다는 보장을
+    유지한다. 모든 열람은 감사 로그에 남기고, 승인으로 본 경우 그 요청 id를 함께 남긴다."""
     from app.core import crypto
     from app.db.models.pii_detection import PiiDetection
-
-    require_admin(current_user)
+    from app.services.pii_reveal import ensure_can_reveal
 
     doc = await db.scalar(select(Document).where(Document.id == document_id))
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
+    grant = await ensure_can_reveal(db, doc, current_user)
 
     detection = await db.scalar(
         select(PiiDetection).where(
@@ -498,6 +499,7 @@ async def reveal_pii_detection(
     log_audit(
         db, str(current_user.id), "pii.reveal",
         resource_type="pii_detection", resource_id=str(detection_id),
+        detail={"request_id": str(grant.id)} if grant else None,
     )
     await db.commit()
     return {"value": value}

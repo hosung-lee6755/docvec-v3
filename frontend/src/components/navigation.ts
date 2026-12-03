@@ -1,10 +1,10 @@
-import { LayoutDashboard, FileText, FolderKanban, FolderOpen, Search, Users, MessageSquare, ScrollText, DollarSign, BookOpen, GitBranch, AlertTriangle, XCircle, Activity, Eraser, ShieldCheck, Route, FileCheck, HardDrive, Plug, Settings, LifeBuoy } from 'lucide-react'
+import { LayoutDashboard, FileText, FolderKanban, FolderOpen, Search, Users, MessageSquare, ScrollText, DollarSign, BookOpen, GitBranch, AlertTriangle, XCircle, Activity, Eraser, ShieldCheck, Route, FileCheck, HardDrive, Plug, Settings, LifeBuoy, EyeOff } from 'lucide-react'
 
 export interface NavItem {
   to: string
   icon: typeof FileText
   label: string
-  badge?: 'waitingReview' | 'failed' | 'inquiry'
+  badge?: 'waitingReview' | 'failed' | 'inquiry' | 'piiReveal'
   adminOnly?: boolean
 }
 
@@ -65,6 +65,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { to: '/groups', icon: ShieldCheck, label: '그룹' },
       { to: '/connectors', icon: HardDrive, label: '문서 원천 연결' },
       { to: '/access-tokens', icon: Plug, label: '외부 에이전트 토큰' },
+      { to: '/pii-reveal-requests', icon: EyeOff, label: '민감정보 열람 요청', badge: 'piiReveal' },
       { to: '/audit-logs', icon: ScrollText, label: '감사 로그' },
       { to: '/answer-traces', icon: Route, label: '답변 추적' },
       { to: '/governance-report', icon: FileCheck, label: 'AI 기본법 근거 자료' },

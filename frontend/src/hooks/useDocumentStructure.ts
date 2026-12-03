@@ -291,20 +291,30 @@ export function useBulkReviewPii() {
 }
 
 /** 민감정보 탭의 원문을 한 번에 연다(관리자 전용). 원문이 저장되지 않은 탐지는 결과에 없다. */
+// 원문 열람이 거부되면(승인 회수나 만료) 열람 상태를 다시 읽어 화면이 요청 양식으로 돌아가게 한다(2026-12-03)
+function refreshRevealStatusOnDenied(queryClient: ReturnType<typeof useQueryClient>, error: unknown, documentId: string) {
+  const status = (error as { response?: { status?: number } })?.response?.status
+  if (status === 403) queryClient.invalidateQueries({ queryKey: ['pii-reveal', 'mine', documentId] })
+}
+
 export function useRevealAllPii() {
+  const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async ({ documentId }: { documentId: string }) => {
       const { data } = await apiClient.post(`/documents/${documentId}/pii/reveal-all`)
       return data as { values: Record<string, string> }
     },
+    onError: (error, { documentId }) => refreshRevealStatusOnDenied(queryClient, error, documentId),
   })
 }
 
 export function useRevealPii() {
+  const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async ({ documentId, detectionId }: { documentId: string; detectionId: string }) => {
       const { data } = await apiClient.post(`/documents/${documentId}/pii/${detectionId}/reveal`)
       return data as { value: string }
     },
+    onError: (error, { documentId }) => refreshRevealStatusOnDenied(queryClient, error, documentId),
   })
 }

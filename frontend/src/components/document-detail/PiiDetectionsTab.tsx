@@ -3,8 +3,10 @@ import { Loader2 } from 'lucide-react'
 import {
   useApprovePii, useBulkReviewPii, usePiiDetections, useRejectPii, useRevealAllPii, useRevealPii,
 } from '../../hooks/useDocumentStructure'
+import { usePiiRevealStatus } from '../../hooks/usePiiReveal'
 import { useAuthStore } from '../../store/authStore'
 import { ErrorText } from '../ui'
+import { PiiRevealAccess } from './PiiRevealAccess'
 import { PII_TYPE_LABELS } from '../../lib/documentQueues'
 
 const PII_ACTION_LABELS: Record<string, string> = {
@@ -19,6 +21,9 @@ export default function PiiDetectionsTab({ documentId }: { documentId: string })
   const revealAll = useRevealAllPii()
   const bulkReview = useBulkReviewPii()
   const isAdmin = useAuthStore((s) => s.user?.role === 'admin')
+  const revealStatus = usePiiRevealStatus(documentId)
+  // 관리자는 언제든, 그 밖의 사용자는 관리자에게 열람을 승인받은 동안만 원문을 본다(2026-12-03)
+  const canReveal = isAdmin || revealStatus.data?.can_reveal === true
   const [revealed, setRevealed] = useState<Record<string, string>>({})
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
 
@@ -90,6 +95,10 @@ export default function PiiDetectionsTab({ documentId }: { documentId: string })
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+      {!isAdmin && revealStatus.data && <PiiRevealAccess documentId={documentId} status={revealStatus.data} />}
+      {!isAdmin && revealStatus.isError && (
+        <ErrorText error={revealStatus.error} message="원문 열람 상태를 불러오지 못했습니다." />
+      )}
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
         <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: 0, marginRight: 'auto' }}>
           탐지 {detections.length}건, 승인 {approvedCount}건, 해제 {rejectedCount}건
@@ -127,7 +136,7 @@ export default function PiiDetectionsTab({ documentId }: { documentId: string })
         >
           전체 해제
         </button>
-        {isAdmin && (
+        {canReveal && (
           <>
             <button
               type="button"
@@ -162,7 +171,7 @@ export default function PiiDetectionsTab({ documentId }: { documentId: string })
               </th>
               {[
                 '유형', '탐지 값(마스킹)', '위치', '신뢰도', '조치', '승인',
-                ...(isAdmin ? ['원문'] : []),
+                ...(canReveal ? ['원문'] : []),
               ].map((h) => (
                 <th key={h} style={{ textAlign: 'left', padding: '6px 10px', borderBottom: '1px solid var(--color-border)' }}>{h}</th>
               ))}
@@ -218,7 +227,7 @@ export default function PiiDetectionsTab({ documentId }: { documentId: string })
                     </span>
                   )}
                 </td>
-                {isAdmin && (
+                {canReveal && (
                   <td style={{ padding: '6px 10px', borderBottom: '1px solid var(--color-surface-muted)' }}>
                     <button
                       type="button"

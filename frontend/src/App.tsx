@@ -28,6 +28,7 @@ import ProcessingStatusPage from './pages/ProcessingStatusPage'
 import CleaningRulesPage from './pages/CleaningRulesPage'
 import AccessTokensPage from './pages/AccessTokensPage'
 import InquiriesPage from './pages/InquiriesPage'
+import PiiRevealRequestsPage from './pages/PiiRevealRequestsPage'
 import ReviewQueuePage from './pages/ReviewQueuePage'
 import FailureQueuePage from './pages/FailureQueuePage'
 import NotFoundPage from './pages/NotFoundPage'
@@ -90,6 +91,7 @@ export default function App() {
         <Route path="inquiries" element={<InquiriesPage />} />
         <Route path="inquiries/new" element={<InquiriesPage />} />
         <Route path="inquiries/:inquiryId" element={<InquiriesPage />} />
+        <Route path="pii-reveal-requests" element={<PiiRevealRequestsPage />} />
         <Route path="audit-logs" element={<AuditLogPage />} />
         <Route path="answer-traces" element={<AnswerTracesPage />} />
         <Route path="governance-report" element={<GovernanceReportPage />} />
