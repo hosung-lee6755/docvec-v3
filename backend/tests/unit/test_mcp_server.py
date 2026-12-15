@@ -193,8 +193,8 @@ async def test_handshake_listing_and_notifications(world, client):
     assert note.status_code == 202 and note.content == b""
 
     tools = (await _post(client, raw, _rpc("tools/list"))).json()["result"]["tools"]
-    assert {t["name"] for t in tools} == {"list_collections", "search_documents", "read_chunk",
-                                          "read_document", "ask"}
+    assert {t["name"] for t in tools} == {"list_collections", "search_documents", "search_documents_batch",
+                                          "list_documents", "read_chunk", "read_document", "ask"}
     assert all(t["inputSchema"]["type"] == "object" for t in tools)
     # ask는 대화와 추적 기록을 남기므로 읽기 전용이 아니다
     assert {t["name"]: t["annotations"]["readOnlyHint"] for t in tools}["ask"] is False

@@ -18,7 +18,14 @@ from app.core.rate_limit import enforce_user_rate_limit
 from app.db.models.access_token import PersonalAccessToken
 from app.db.models.user import User
 from app.db.session import get_db
-from app.services.access_tokens import TokenLimitReached, TokenRejected, issue_token
+from app.services.access_tokens import (
+    KIND_PERSONAL,
+    KIND_SERVICE,
+    MAX_SERVICE_TOKENS_PER_ISSUER,
+    TokenLimitReached,
+    TokenRejected,
+    issue_token,
+)
 from app.services.audit import log_audit
 
 router = APIRouter()
@@ -53,6 +60,7 @@ def _token_out(t: PersonalAccessToken, user: User | None = None) -> dict:
     out = {
         "id": str(t.id), "name": t.name, "token_prefix": t.token_prefix, "created_at": t.created_at,
         "expires_at": t.expires_at, "last_used_at": t.last_used_at, "revoked_at": t.revoked_at, "status": status,
+        "kind": t.kind or KIND_PERSONAL, "collection_ids": t.collection_ids,
     }
     if user is not None:
         out.update(user_id=str(user.id), username=user.username, email=user.email)
@@ -91,6 +99,51 @@ async def create_my_token(
               detail={"name": token.name, "expires_at": token.expires_at.isoformat()})
     await db.commit()
     # 원문은 이 응답에만 담는다. 저장하지 않으므로 다시 볼 수 없다.
+    return {**_token_out(token), "token": raw}
+
+
+_MAX_SERVICE_COLLECTIONS = 50
+
+
+class ServiceTokenCreate(TokenCreate):
+    """사람 계정이 없는 외부 시스템(예: EviCase)용 읽기 전용 토큰. 범위는 컬렉션으로만 정한다."""
+
+    collection_ids: list[UUID] = Field(min_length=1, max_length=_MAX_SERVICE_COLLECTIONS)
+
+    @field_validator("collection_ids")
+    @classmethod
+    def _unique(cls, v: list[UUID]) -> list[UUID]:
+        return list(dict.fromkeys(v))
+
+
+@router.post("/admin/service-tokens", status_code=201)
+async def create_service_token(
+    data: ServiceTokenCreate, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)
+):
+    """관리자가 발급한다. 토큰은 발급한 관리자의 권한 안에서, 지정한 컬렉션만 읽는다(질문 답변 `ask`는 못 쓴다).
+    그래서 관리자가 그 컬렉션을 볼 수 있어야 하고, 관리자 계정이 비활성이 되면 토큰도 멈춘다."""
+    from app.api.v1.permissions import check_collection_access
+
+    require_admin(current_user)
+    if not settings.mcp_enabled:
+        raise HTTPException(status_code=403, detail="외부 에이전트 연결(MCP)이 꺼져 있습니다.")
+    enforce_user_rate_limit(str(current_user.id), "access_token_write", limit=10, window_seconds=60)
+    for collection_id in data.collection_ids:
+        await check_collection_access(db, collection_id, current_user, min_role="viewer")
+    try:
+        token, raw = await issue_token(db, current_user, data.name, data.expires_in_days,
+                                       kind=KIND_SERVICE, collection_ids=[str(c) for c in data.collection_ids])
+    except TokenLimitReached:
+        raise HTTPException(
+            status_code=409,
+            detail=f"사용 중인 서비스 토큰이 {MAX_SERVICE_TOKENS_PER_ISSUER}개입니다. 쓰지 않는 토큰을 먼저 회수하세요.",
+        ) from None
+    except TokenRejected:
+        raise HTTPException(status_code=403, detail="이 계정은 토큰을 발급할 수 없습니다.") from None
+    log_audit(db, str(current_user.id), "access_token.create", "access_token", str(token.id),
+              detail={"name": token.name, "kind": KIND_SERVICE, "collection_ids": token.collection_ids,
+                      "expires_at": token.expires_at.isoformat()})
+    await db.commit()
     return {**_token_out(token), "token": raw}
 
 

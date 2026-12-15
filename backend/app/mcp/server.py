@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.rate_limit import enforce_rate_limit, enforce_user_rate_limit
 from app.db.session import get_db
-from app.mcp.tools import TOOLS, ToolContext, ToolError, ToolSpec
+from app.mcp.tools import TOOLS, ToolContext, ToolError, ToolSpec, is_service_token
 from app.services.access_tokens import TOKEN_PREFIX, TokenRejected, authenticate_token
 from app.services.audit import log_audit
 
@@ -173,11 +173,16 @@ async def _dispatch(db, user, token, message: dict) -> dict:
         return _result(id_, {"tools": [
             {"name": t.name, "title": t.title, "description": t.description, "inputSchema": t.input_schema(),
              "annotations": {"readOnlyHint": t.read_only, "openWorldHint": False}}
-            for t in TOOLS.values()
+            for t in _tools_for(token)
         ]})
     if method == "tools/call":
         return await _call_tool(db, user, token, id_, params)
     return _error(id_, METHOD_NOT_FOUND, f"지원하지 않는 메서드입니다: {method}")
+
+
+def _tools_for(token) -> list[ToolSpec]:
+    """읽기 전용 토큰(서비스 토큰)에는 기록을 남기는 도구(ask)를 보여 주지도 받지도 않는다."""
+    return [t for t in TOOLS.values() if t.read_only or not is_service_token(token)]
 
 
 async def _audit_call(db, user_id: str, spec: ToolSpec, detail: dict) -> None:
@@ -187,16 +192,24 @@ async def _audit_call(db, user_id: str, spec: ToolSpec, detail: dict) -> None:
 
 async def _call_tool(db, user, token, id_, params: dict) -> dict:
     name = params.get("name")
-    spec = TOOLS.get(name) if isinstance(name, str) else None
+    spec = next((t for t in _tools_for(token) if t.name == name), None) if isinstance(name, str) else None
     if spec is None:
         return _error(id_, INVALID_PARAMS, f"알 수 없는 도구입니다: {name}")
     user_id, token_id = str(user.id), str(token.id)
+    token_kind = getattr(token, "kind", None) or "personal"
+    # 서비스 토큰은 발급한 관리자의 호출 한도를 나눠 쓰지 않고 토큰마다 센다
+    limit_key = f"svc:{token_id}" if token_kind == "service" else user_id
     try:
-        enforce_user_rate_limit(user_id, "mcp_call", limit=_CALLS_PER_MINUTE, window_seconds=60)
+        enforce_user_rate_limit(limit_key, "mcp_call", limit=_CALLS_PER_MINUTE, window_seconds=60)
+        if spec.extra_bucket:
+            bucket, per_minute = spec.extra_bucket
+            # 서비스 토큰을 여러 개 만들어 배치 한도를 곱하지 못하도록 발급한 관리자 기준으로 센다
+            enforce_user_rate_limit(user_id, bucket, limit=per_minute, window_seconds=60)
         if spec.expensive:
-            enforce_user_rate_limit(user_id, "mcp_ask", limit=_ASKS_PER_MINUTE, window_seconds=60, fail_closed=True)
+            enforce_user_rate_limit(limit_key, "mcp_ask", limit=_ASKS_PER_MINUTE, window_seconds=60, fail_closed=True)
     except HTTPException:
-        await _audit_call(db, user_id, spec, {"tool": spec.name, "token_id": token_id, "error": "rate_limited"})
+        await _audit_call(db, user_id, spec, {"tool": spec.name, "token_id": token_id, "token_kind": token_kind,
+                                              "error": "rate_limited"})
         return _result(id_, _tool_payload({"error": "호출이 너무 잦습니다. 잠시 뒤 다시 시도하세요."}, is_error=True))
 
     ctx = ToolContext(db=db, user=user, token=token)
@@ -217,7 +230,7 @@ async def _call_tool(db, user, token, id_, params: dict) -> dict:
         await db.rollback()
         error = "도구를 실행하지 못했습니다. 잠시 뒤 다시 시도하세요."
 
-    detail = {"tool": spec.name, "token_id": token_id, **ctx.audit}
+    detail = {"tool": spec.name, "token_id": token_id, "token_kind": token_kind, **ctx.audit}
     if error:
         detail["error"] = error[:200]
     await _audit_call(db, user_id, spec, detail)

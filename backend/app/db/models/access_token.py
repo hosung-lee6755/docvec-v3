@@ -6,7 +6,7 @@
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import ForeignKey, String
+from sqlalchemy import JSON, ForeignKey, String
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -32,3 +32,7 @@ class PersonalAccessToken(Base):
     revoked_by: Mapped[str | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    # personal: 직원이 자기 권한으로 발급. service: 관리자가 발급한 읽기 전용 토큰으로, 발급한 관리자의 권한
+    # 안에서 collection_ids에 적힌 컬렉션만 본다(사람 계정이 없는 외부 시스템용, 2026-12-15).
+    kind: Mapped[str] = mapped_column(String(10), default="personal", server_default="personal")
+    collection_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)

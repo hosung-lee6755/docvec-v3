@@ -354,8 +354,9 @@ async def test_mcp_search_tool(world, who):
     assert _keys(world, [r["document_id"] for r in result["results"]]) == EXPECTED[who]
     assert result["untrusted_content"] is True
     # 검색 페이로드의 권한 사본(sec_rank, acl, owner_id)은 결과에 내보내지 않는다
-    assert all(set(r) == {"chunk_id", "document_id", "filename", "page_number", "score", "excerpt"}
-               for r in result["results"])
+    base = {"chunk_id", "document_id", "filename", "page_number", "score", "excerpt"}
+    extra = {"chunk_type", "plain_text", "section_titles", "document_title", "document_type"}
+    assert all(set(r) == base | extra for r in result["results"])
 
 
 @_per_user()
