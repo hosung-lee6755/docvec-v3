@@ -116,6 +116,7 @@ async def test_login_succeeds_for_active_user():
         id=uuid4(),
         email="user@test.com",
         username="user",
+        department=None,
         role="viewer",
         token_version=0,
         must_change_password=False,

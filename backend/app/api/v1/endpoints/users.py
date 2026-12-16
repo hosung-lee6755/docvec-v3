@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.deps import get_current_user, require_admin
 from app.core.crypto import encrypt_secret
+from app.core.rate_limit import enforce_user_rate_limit
 from app.core.security import get_password_hash, verify_password
 from app.db.models.chat_conversation import ChatConversation
 from app.db.models.chat_message import ChatMessage
@@ -18,10 +19,11 @@ from app.db.models.collection_member import CollectionMember
 from app.db.models.document_revision import DocumentTextRevision
 from app.db.models.project import Project
 from app.db.models.project_member import ProjectMember
-from app.db.models.user import User
+from app.db.models.user import AUTH_SOURCE_LDAP, User
 from app.db.models.user_api_key import UserApiKey
 from app.db.session import get_db
 from app.schemas.access import SecurityLevel
+from app.services import user_directory
 from app.services.audit import log_audit
 from app.services.source_locks import (
     ensure_directory_fields_unchanged,
@@ -30,6 +32,7 @@ from app.services.source_locks import (
 )
 
 SYSTEM_USER_ID = "00000000-0000-0000-0000-000000000001"
+DIRECTORY_DEPARTMENT_DETAIL = "AD 계정의 소속은 AD에서 바꿉니다. 다음 동기화 때 AD 값으로 맞춰집니다."
 
 router = APIRouter()
 
@@ -45,6 +48,8 @@ class UserResponse(BaseModel):
     clearance_level: str = "Internal"
     # v3 마일스톤 3: local, ldap(사내 AD), system(원천 연결용 내부 계정)
     auth_source: str = "local"
+    # 소속(부서). AD 계정은 AD 값을 따른다
+    department: str | None = None
     created_at: datetime
 
     class Config:
@@ -55,6 +60,17 @@ class UserUpdate(BaseModel):
     role: Literal["viewer", "editor", "admin"] | None = None
     is_active: bool | None = None
     clearance_level: SecurityLevel | None = None
+    # 빈 문자열이면 소속을 비운다. 보내지 않으면(None) 그대로 둔다
+    department: str | None = Field(default=None, max_length=255)
+
+
+class PersonResponse(BaseModel):
+    """초대할 사람 찾기 결과. 사내 주소록 수준의 정보만 싣는다(역할, 열람등급은 싣지 않는다)."""
+    id: UUID
+    username: str
+    email: str
+    department: str | None
+    groups: list[str]
 
 
 @router.get("")
@@ -66,6 +82,19 @@ async def list_users(
     result = await db.execute(select(User))
     users = result.scalars().all()
     return {"items": [UserResponse.model_validate(u) for u in users]}
+
+
+@router.get("/directory", response_model=dict[str, list[PersonResponse]])
+async def search_directory(
+    q: str = Query("", max_length=user_directory.MAX_QUERY_LENGTH),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """프로젝트나 컬렉션에 초대할 사람을 이름, 이메일, 소속으로 찾는다. 검색어는 2자 이상이어야 한다.
+    입력할 때마다 불리므로 넉넉히 두되, 명단을 훑는 반복 호출은 막는다."""
+    enforce_user_rate_limit(str(current_user.id), "user_directory_search", limit=60, window_seconds=60)
+    people = await user_directory.search_people(db, q)
+    return {"items": [PersonResponse(**{**p.__dict__, "groups": list(p.groups)}) for p in people]}
 
 
 class ProfileUpdate(BaseModel):
@@ -158,9 +187,19 @@ async def update_user(
             detail={"from": user.clearance_level, "to": data.clearance_level},
         )
         user.clearance_level = data.clearance_level
+    department_changed = False
+    if data.department is not None:
+        department = data.department.strip() or None
+        if department != user.department:
+            # AD 계정의 소속은 다음 동기화가 AD 값으로 덮어쓰므로 처음부터 막는다
+            if user.auth_source == AUTH_SOURCE_LDAP:
+                raise HTTPException(status_code=409, detail=DIRECTORY_DEPARTMENT_DETAIL)
+            user.department = department
+            department_changed = True
     log_audit(
         db, str(current_user.id), "user.update", "user", str(user.id),
-        detail={"role": data.role, "is_active": data.is_active},
+        detail={"role": data.role, "is_active": data.is_active,
+                **({"department": user.department} if department_changed else {})},
     )
     await db.commit()
     await db.refresh(user)

@@ -795,6 +795,13 @@ async def invite_member(
             role=data.role,
             invited_by=str(current_user.id),
         ))
+    # 프로젝트 초대와 같은 형식으로 남긴다. 프로젝트 컬렉션의 공유는 그 컬렉션만 열어 주므로, 누가 어디에
+    # 초대했는지 추적할 때 프로젝트 초대와 구분할 수 있어야 한다(2026-12-03)
+    log_audit(
+        db, str(current_user.id), "collection.member_invite", "collection", str(collection_id),
+        detail={"invitee_email": invitee.email, "role": data.role,
+                "project_id": str(collection.project_id) if collection.project_id else None},
+    )
     await db.commit()
     return {"message": "초대되었습니다", "email": invitee.email, "role": data.role}
 
@@ -819,12 +826,12 @@ async def list_members(
     members = []
     if owner:
         members.append({
-            "user_id": owner.id, "email": owner.email, "username": owner.username,
+            "user_id": owner.id, "email": owner.email, "username": owner.username, "department": owner.department,
             "role": "owner", "created_at": collection.created_at,
         })
     for member, user in rows:
         members.append({
-            "user_id": user.id, "email": user.email, "username": user.username,
+            "user_id": user.id, "email": user.email, "username": user.username, "department": user.department,
             "role": member.role, "created_at": member.created_at,
         })
     return {"items": members}
@@ -850,6 +857,10 @@ async def remove_member(
             CollectionMember.collection_id == collection_id,
             CollectionMember.user_id == str(user_id),
         )
+    )
+    log_audit(
+        db, str(current_user.id), "collection.member_remove", "collection", str(collection_id),
+        detail={"removed_user_id": str(user_id)},
     )
     await db.commit()
     return {"message": "멤버가 제거되었습니다"}

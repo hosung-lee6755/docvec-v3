@@ -322,12 +322,12 @@ async def list_project_members(
     members = []
     if owner:
         members.append({
-            "user_id": owner.id, "email": owner.email, "username": owner.username,
+            "user_id": owner.id, "email": owner.email, "username": owner.username, "department": owner.department,
             "role": "owner", "created_at": project.created_at,
         })
     for member, user in rows:
         members.append({
-            "user_id": user.id, "email": user.email, "username": user.username,
+            "user_id": user.id, "email": user.email, "username": user.username, "department": user.department,
             "role": member.role, "created_at": member.created_at,
         })
     return {"items": members}

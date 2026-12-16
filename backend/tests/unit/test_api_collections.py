@@ -471,6 +471,27 @@ async def test_remove_member_deletes_and_guards_owner(world):
     await _expect(404, api.remove_member(uuid4(), U(invitee.id), db, world["owner"]))
 
 
+@pytest.mark.asyncio
+async def test_collection_invites_and_removals_are_audited_with_their_project(world):
+    from app.db.models.audit_log import AuditLog
+
+    db, cid = world["db"], U(world["collection"].id)
+    invitee = await make_user(db, "viewer", "invitee")
+
+    await api.invite_member(cid, api.MemberInvite(email=invitee.email, role="editor"), db, world["owner"])
+    await api.remove_member(cid, U(invitee.id), db, world["owner"])
+
+    logs = (await db.scalars(
+        select(AuditLog).where(AuditLog.resource_id == str(cid)).order_by(AuditLog.created_at))).all()
+    invite, remove = [log for log in logs if log.action.startswith("collection.member_")]
+    assert (invite.action, str(invite.user_id), invite.detail["role"]) == (
+        "collection.member_invite", str(world["owner"].id), "editor")
+    assert invite.detail["invitee_email"] == invitee.email
+    project_id = world["collection"].project_id
+    assert invite.detail["project_id"] == (str(project_id) if project_id else None)
+    assert (remove.action, remove.detail) == ("collection.member_remove", {"removed_user_id": str(invitee.id)})
+
+
 # ---------- 검색 설정(v3 마일스톤 6) ----------
 
 @pytest.mark.asyncio

@@ -324,3 +324,17 @@ async def test_a_skipped_system_account_can_still_log_in(db_session):  # noqa: F
                             email="svc@corp.test", display_name="svc", disabled=False, system_account=True)
     user = await _login(db_session, service, [])
     assert user.external_id == service.sid
+
+
+async def test_department_follows_ad_on_every_login(db_session):
+    from dataclasses import replace
+
+    first = replace(_user("dora", 2801), department="재무팀")
+    user = await db_session.run_sync(lambda s: provision_login(s, first, [], ADMIN_DN))
+    assert user.department == "재무팀"
+
+    moved = await db_session.run_sync(lambda s: provision_login(s, replace(first, department="인사팀"), [], ADMIN_DN))
+    assert moved.department == "인사팀"
+
+    cleared = await db_session.run_sync(lambda s: provision_login(s, replace(first, department=None), [], ADMIN_DN))
+    assert cleared.department is None

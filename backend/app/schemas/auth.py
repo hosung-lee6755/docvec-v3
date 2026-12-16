@@ -23,6 +23,7 @@ class UserResponse(BaseModel):
     is_active: bool
     # v3 마일스톤 3: local, ldap(사내 AD), system(원천 연결용 내부 계정)
     auth_source: str = "local"
+    department: str | None = None
     # 관리자가 발급하거나 초기화한 임시 비밀번호 상태. 화면은 이 값이 참이면 비밀번호 변경부터 받는다
     must_change_password: bool = False
 

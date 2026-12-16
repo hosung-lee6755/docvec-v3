@@ -37,7 +37,9 @@ _HEADER_ALIASES = {
     "role": "role", "역할": "role",
     "clearance_level": "clearance_level", "clearance": "clearance_level", "열람등급": "clearance_level",
     "groups": "groups", "group": "groups", "그룹": "groups",
+    "department": "department", "소속": "department", "부서": "department",
 }
+MAX_DEPARTMENT_LENGTH = 255
 _GROUP_SEPARATOR = re.compile(r"[;|]")
 _PASSWORD_ALPHABET = string.ascii_letters + string.digits
 
@@ -54,6 +56,7 @@ class ImportRow:
     role: str
     clearance_level: str | None
     groups: tuple[str, ...]
+    department: str = ""
 
 
 @dataclass(frozen=True)
@@ -85,7 +88,7 @@ async def _email_taken(db: AsyncSession, email: str) -> bool:
 
 async def create_local_account(
     db: AsyncSession, *, email: str, username: str, actor: User,
-    role: str = "viewer", clearance_level: str | None = None,
+    role: str = "viewer", clearance_level: str | None = None, department: str = "",
 ) -> tuple[User, str]:
     """로컬 계정을 만들고 (계정, 임시 비밀번호)를 돌려준다. 커밋은 호출자가 한다."""
     email = normalize_email(email)
@@ -97,12 +100,16 @@ async def create_local_account(
         raise AccountError(f"열람등급은 {', '.join(CLEARANCE_LEVELS)} 중 하나여야 합니다.")
     if await _email_taken(db, email):
         raise AccountError(f"이미 쓰는 이메일입니다: {email}")
+    department = (department or "").strip()
+    if len(department) > MAX_DEPARTMENT_LENGTH:
+        raise AccountError(f"소속은 {MAX_DEPARTMENT_LENGTH}자까지 적을 수 있습니다.")
 
     temporary = generate_temporary_password()
     user = User(
         id=uuid4(), email=email, username=(username or "").strip() or email.split("@")[0],
         hashed_password=get_password_hash(temporary), role=role, is_active=True,
         auth_source=AUTH_SOURCE_LOCAL, must_change_password=True, token_version=0,
+        department=department or None,
     )
     if clearance_level:
         user.clearance_level = clearance_level
@@ -213,7 +220,11 @@ def parse_user_csv(content: bytes) -> tuple[list[ImportRow], list[ImportProblem]
             continue
         seen.add(email)
         groups = tuple(g.strip() for g in _GROUP_SEPARATOR.split(record.get("groups", "")) if g.strip())
-        rows.append(ImportRow(line, email, record.get("username", ""), role, clearance, groups))
+        department = record.get("department", "")
+        if len(department) > MAX_DEPARTMENT_LENGTH:
+            problems.append(ImportProblem(line, f"소속은 {MAX_DEPARTMENT_LENGTH}자까지 적을 수 있습니다."))
+            continue
+        rows.append(ImportRow(line, email, record.get("username", ""), role, clearance, groups, department))
     if len(rows) + len({p.line for p in problems}) > MAX_IMPORT_ROWS:
         return [], [ImportProblem(1, f"한 번에 {MAX_IMPORT_ROWS}명까지 등록할 수 있습니다. 파일을 나눠 올리세요.")]
     return rows, problems
@@ -252,7 +263,7 @@ async def import_local_accounts(db: AsyncSession, rows: list[ImportRow], *, acto
     for row in rows:
         user, temporary = await create_local_account(
             db, email=row.email, username=row.username, role=row.role,
-            clearance_level=row.clearance_level, actor=actor,
+            clearance_level=row.clearance_level, department=row.department, actor=actor,
         )
         for name in row.groups:
             db.add(UserGroupMember(group_id=groups[name].id, user_id=user.id, added_by=str(actor.id)))

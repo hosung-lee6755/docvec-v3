@@ -23,6 +23,9 @@ class User(Base):
     )
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
     username: Mapped[str] = mapped_column(String(255))
+    # 소속(부서). 초대할 사람을 찾을 때 이름과 함께 보여 동명이인과 오타를 가린다. AD 계정은 AD의
+    # department 값을 동기화 때 덮어쓰고, 로컬 계정은 관리자가 정한다(2026-12-03).
+    department: Mapped[str | None] = mapped_column(String(255), nullable=True)
     hashed_password: Mapped[str] = mapped_column(String(255))
     role: Mapped[str] = mapped_column(
         SQLEnum("viewer", "editor", "admin", name="user_role"),

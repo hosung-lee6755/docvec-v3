@@ -32,7 +32,7 @@ _PAGE_SIZE = 500
 _IN_CHAIN = "1.2.840.113556.1.4.1941"
 _MAX_LOGIN_LEN = 255
 _USER_ATTRS = [
-    "objectSid", "sAMAccountName", "userPrincipalName", "mail", "displayName", "userAccountControl",
+    "objectSid", "sAMAccountName", "userPrincipalName", "mail", "displayName", "department", "userAccountControl",
     "isCriticalSystemObject",
 ]
 # 도메인 기본 제공 계정의 RID: Administrator, Guest, krbtgt
@@ -56,6 +56,8 @@ class DirectoryUser:
     disabled: bool
     # 기본 제공 계정, AD가 시스템 계정으로 표시한 계정, 서비스(bind) 계정. 사람 계정이 아니라 미리 만들지 않는다
     system_account: bool = False
+    # AD의 department 속성. 비어 있으면 None이다
+    department: str | None = None
 
 
 @dataclass(frozen=True)
@@ -176,6 +178,7 @@ class LdapDirectoryClient:
             display_name=_first(entry, "displayName") or username,
             disabled=bool(uac & _UAC_DISABLED),
             system_account=self._is_system_account(entry, sid, username, upn),
+            department=(_first(entry, "department") or "").strip() or None,
         )
 
     def _is_system_account(self, entry: dict, sid: str, username: str, upn: str) -> bool:

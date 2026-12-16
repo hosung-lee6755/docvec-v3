@@ -31,6 +31,7 @@ class AccountCreate(BaseModel):
     username: str = Field(default="", max_length=255)
     role: Literal["viewer", "editor", "admin"] = "viewer"
     clearance_level: SecurityLevel | None = None
+    department: str = Field(default="", max_length=255)
 
 
 class IssuedAccount(BaseModel):
@@ -71,7 +72,7 @@ async def create_account(
     try:
         user, temporary = await la.create_local_account(
             db, email=data.email, username=data.username, role=data.role,
-            clearance_level=data.clearance_level, actor=current_user,
+            clearance_level=data.clearance_level, department=data.department, actor=current_user,
         )
     except la.AccountError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

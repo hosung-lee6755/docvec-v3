@@ -153,6 +153,8 @@ def _upsert_user(db: Session, duser: DirectoryUser, groups: list[DirectoryGroup]
             user.email = email
         user.username = (duser.display_name or duser.username)[:_MAX_NAME]
     user.external_dn = duser.dn
+    # 소속은 AD가 기준이다. AD에서 지우면 여기서도 비운다
+    user.department = (duser.department or "")[:_MAX_NAME] or None
     user.is_active = not duser.disabled
     if _is_admin(groups, admin_group_dn):
         user.role = "admin"
