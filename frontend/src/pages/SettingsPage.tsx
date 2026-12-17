@@ -312,7 +312,11 @@ function ApiKeySection() {
                 <Button
                   variant="danger"
                   size="sm"
-                  onClick={() => deleteApiKey.mutate(item.provider)}
+                  onClick={() => {
+                    if (window.confirm(`${item.provider} API 키를 삭제할까요? 삭제하면 이 키로 하던 AI 답변 생성이 멈추고, 다시 쓰려면 키를 새로 입력해야 합니다.`)) {
+                      deleteApiKey.mutate(item.provider)
+                    }
+                  }}
                   disabled={deleteApiKey.isPending}
                   icon={<Trash2 size={14} />}
                 >

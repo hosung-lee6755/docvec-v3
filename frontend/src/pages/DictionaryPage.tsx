@@ -693,7 +693,11 @@ export default function DictionaryPage() {
                                 <IconButton
                                   label={`${entry.term} 삭제`}
                                   tone="danger"
-                                  onClick={() => deleteEntry.mutate(entry.id)}
+                                  onClick={() => {
+                                    if (window.confirm(`'${entry.term}' 항목을 삭제할까요? 이 용어로 하던 검색어 확장이 멈춥니다.`)) {
+                                      deleteEntry.mutate(entry.id)
+                                    }
+                                  }}
                                 >
                                   <Trash2 size={12} aria-hidden="true" />
                                 </IconButton>

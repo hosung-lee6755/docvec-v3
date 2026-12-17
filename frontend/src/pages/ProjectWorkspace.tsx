@@ -348,7 +348,11 @@ function ProjectApiKeySection({ projectId }: { projectId: string }) {
                 <Button
                   size="sm"
                   variant="danger"
-                  onClick={() => deleteApiKey.mutate({ projectId, provider: item.provider })}
+                  onClick={() => {
+                    if (window.confirm(`${item.provider} API 키를 삭제할까요? 삭제하면 이 프로젝트의 AI 답변 생성이 이 키로는 더 이어지지 않고, 다시 쓰려면 키를 새로 입력해야 합니다.`)) {
+                      deleteApiKey.mutate({ projectId, provider: item.provider })
+                    }
+                  }}
                   disabled={deleteApiKey.isPending}
                   icon={<Trash2 size={14} aria-hidden="true" />}
                 >

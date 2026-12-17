@@ -61,8 +61,10 @@ export default function UsersPage() {
     updateUser.mutate({ id, payload: { clearance_level } })
   }
 
-  const handleToggleActive = (id: string, is_active: boolean) => {
-    updateUser.mutate({ id, payload: { is_active } })
+  const handleToggleActive = (user: { id: string; email: string }, is_active: boolean) => {
+    // 사용 중지는 그 사람이 바로 로그인하지 못하게 되므로, 실수로 누르지 않게 한 번 묻는다
+    if (!is_active && !window.confirm(`${user.email} 계정을 사용 중지할까요? 이 사람은 바로 로그인할 수 없게 됩니다.`)) return
+    updateUser.mutate({ id: user.id, payload: { is_active } })
   }
 
   const handleDelete = async (id: string) => {
@@ -198,8 +200,9 @@ export default function UsersPage() {
                           variant="ghost"
                           size="sm"
                           disabled={isProtected || isDirectory || updateUser.isPending}
+                          aria-label={`${u.email} ${u.is_active ? '사용 중지' : '사용 재개'}`}
                           title={isDirectory ? 'AD 계정의 사용 중지는 AD에서 합니다.' : undefined}
-                          onClick={() => handleToggleActive(u.id, !u.is_active)}
+                          onClick={() => handleToggleActive(u, !u.is_active)}
                         >
                           <Badge tone={u.is_active ? 'success' : 'neutral'} hasDot>
                             {u.is_active ? '활성' : '비활성'}

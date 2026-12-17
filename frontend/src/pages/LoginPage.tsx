@@ -39,26 +39,41 @@ function loginErrorMessage(error: unknown): string {
 function SignupHint({ options }: { options: AuthOptions | undefined }) {
   if (!options) return null
   if (options.directory_login) {
-    return <p className="user-auth__footer">사내 계정(AD) 아이디와 비밀번호로 로그인합니다.</p>
+    return (
+      <>
+        <p className="user-auth__footer">사내 계정(AD) 아이디와 비밀번호로 로그인합니다.</p>
+        <p className="user-auth__footer">비밀번호를 잊으셨나요? 사내 계정(AD) 관리 담당자에게 문의하세요.</p>
+      </>
+    )
   }
+  // 이 서비스에는 스스로 비밀번호를 되찾는 기능이 없어, 관리자가 초기화해 준다
+  const forgotPassword = (
+    <p className="user-auth__footer">비밀번호를 잊으셨나요? 관리자에게 비밀번호 초기화를 요청하세요. 임시 비밀번호가 발급됩니다.</p>
+  )
   if (options.self_signup_enabled) {
     return (
-      <p className="user-auth__footer">
-        계정이 없으신가요?{' '}
-        <Link to="/register" className="user-auth__link">회원가입</Link>
-      </p>
+      <>
+        <p className="user-auth__footer">
+          계정이 없으신가요?{' '}
+          <Link to="/register" className="user-auth__link">회원가입</Link>
+        </p>
+        {forgotPassword}
+      </>
     )
   }
   return (
-    <p className="user-auth__footer">
-      계정은 관리자가 발급합니다. 계정이 없으면 관리자에게 요청하세요.
-      {options.admin_code_signup && (
-        <>
-          {' '}
-          <Link to="/register" className="user-auth__link">관리자 초대 코드로 가입</Link>
-        </>
-      )}
-    </p>
+    <>
+      <p className="user-auth__footer">
+        계정은 관리자가 발급합니다. 계정이 없으면 관리자에게 요청하세요.
+        {options.admin_code_signup && (
+          <>
+            {' '}
+            <Link to="/register" className="user-auth__link">관리자 초대 코드로 가입</Link>
+          </>
+        )}
+      </p>
+      {forgotPassword}
+    </>
   )
 }
 

@@ -7,6 +7,7 @@ const createMutateAsync = vi.fn()
 const resetMutate = vi.fn()
 const linkMutate = vi.fn()
 const syncMutate = vi.fn()
+const updateMutate = vi.fn()
 let resetData: { temporary_password: string } | undefined
 
 vi.mock('../store/authStore', () => ({
@@ -27,7 +28,7 @@ vi.mock('../hooks/useUsers', () => ({
       ],
     },
   }),
-  useUpdateUser: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
+  useUpdateUser: () => ({ mutate: updateMutate, isPending: false, isError: false }),
   useDeleteUser: () => ({ mutateAsync: vi.fn(), isPending: false, isError: false }),
 }))
 
@@ -52,6 +53,26 @@ describe('UsersPage account management', () => {
     resetMutate.mockReset()
     linkMutate.mockReset()
     syncMutate.mockReset()
+    updateMutate.mockReset()
+  })
+
+  it('asks before deactivating an account, because the person is locked out at once', () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    render(<UsersPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'kim@corp.local 사용 중지' }))
+
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(updateMutate).not.toHaveBeenCalled()
+  })
+
+  it('deactivates only after the confirmation is accepted', () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<UsersPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'kim@corp.local 사용 중지' }))
+
+    expect(updateMutate).toHaveBeenCalledWith({ id: 'u-1', payload: { is_active: false } })
   })
 
   it('creates an account and shows the temporary password once', async () => {
