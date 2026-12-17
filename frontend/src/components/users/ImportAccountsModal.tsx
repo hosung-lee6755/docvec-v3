@@ -3,6 +3,7 @@ import { Download, Upload } from 'lucide-react'
 import { importProblems, useImportAccounts } from '../../hooks/useAccounts'
 import type { ImportResult } from '../../hooks/useAccounts'
 import { ACCOUNT_CSV_TEMPLATE, downloadText, issuedAccountsCsv } from '../../lib/accountCsv'
+import { confirmDiscardSecret } from '../../lib/confirmDismiss'
 import { Alert, Button, ErrorAlert, Modal } from '../ui'
 
 interface ImportAccountsModalProps {
@@ -56,6 +57,11 @@ export default function ImportAccountsModal({ isOpen, onClose }: ImportAccountsM
     onClose()
   }
 
+  // Esc와 X로 닫으면 한 번만 보이는 임시 비밀번호가 사라진다. 결과가 보이는 동안에는 한 번 묻는다.
+  const handleDismiss = () => {
+    if (confirmDiscardSecret(result !== null)) handleClose()
+  }
+
   const handleUpload = async () => {
     if (!file) return
     try {
@@ -90,7 +96,7 @@ export default function ImportAccountsModal({ isOpen, onClose }: ImportAccountsM
       isOpen={isOpen}
       size="lg"
       title={result ? `${result.count}개 계정을 만들었습니다` : 'CSV로 일괄 등록'}
-      onClose={handleClose}
+      onClose={handleDismiss}
       footer={footer}
       isDismissible={false}
     >

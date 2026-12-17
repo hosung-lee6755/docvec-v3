@@ -13,12 +13,17 @@ const ROLE_LABELS: Record<string, string> = { owner: '소유자', editor: '편�
  */
 export default function ProjectMembersPage() {
   const { projectId = '' } = useParams<{ projectId: string }>()
-  const { data: project } = useProject(projectId || null)
+  const { data: project, isLoading: isProjectLoading, isError: isProjectError, error: projectError, refetch: refetchProject } = useProject(projectId || null)
   const { data: memberData, isLoading, isError, error, refetch } = useProjectMembers(projectId)
   const inviteMember = useInviteProjectMember()
   const removeMember = useRemoveProjectMember()
   const [confirmRemoveUserId, setConfirmRemoveUserId] = useState<string | null>(null)
 
+  // 프로젝트를 못 가져왔을 때 빈 화면이 되지 않도록 불러오는 중과 실패를 따로 보여 준다
+  if (isProjectLoading) return <Spinner />
+  if (isProjectError) {
+    return <ErrorAlert error={projectError} message="프로젝트 정보를 불러오지 못했습니다." onRetry={() => refetchProject()} />
+  }
   if (!project) return null
 
   const members = memberData?.items ?? []

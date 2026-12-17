@@ -3,6 +3,7 @@ import { useCreateAccount } from '../../hooks/useAccounts'
 import type { AccountRole, IssuedAccount } from '../../hooks/useAccounts'
 import { SECURITY_LEVELS, SECURITY_LEVEL_LABELS } from '../../hooks/useAccess'
 import type { SecurityLevel } from '../../hooks/useDocumentMetadata'
+import { confirmDiscardSecret } from '../../lib/confirmDismiss'
 import { ROLE_LABELS } from '../../lib/roleLabels'
 import { Button, ErrorAlert, Field, Input, Modal, Select } from '../ui'
 import TemporaryPassword from './TemporaryPassword'
@@ -32,6 +33,11 @@ export default function CreateAccountModal({ isOpen, onClose }: CreateAccountMod
     setIssued(null)
     createAccount.reset()
     onClose()
+  }
+
+  // Esc와 X로 닫으면 한 번만 보이는 임시 비밀번호가 사라진다. 보이는 동안에는 한 번 묻는다.
+  const handleDismiss = () => {
+    if (confirmDiscardSecret(issued !== null)) handleClose()
   }
 
   const handleSubmit = async () => {
@@ -64,7 +70,7 @@ export default function CreateAccountModal({ isOpen, onClose }: CreateAccountMod
     <Modal
       isOpen={isOpen}
       title={issued ? '계정을 만들었습니다' : '계정 만들기'}
-      onClose={handleClose}
+      onClose={handleDismiss}
       footer={footer}
       isDismissible={false}
     >

@@ -1,4 +1,5 @@
 import { useResetPassword } from '../../hooks/useAccounts'
+import { confirmDiscardSecret } from '../../lib/confirmDismiss'
 import type { User } from '../../hooks/useUsers'
 import { Alert, Button, ErrorAlert, Modal } from '../ui'
 import TemporaryPassword from './TemporaryPassword'
@@ -18,6 +19,11 @@ export default function ResetPasswordModal({ user, onClose }: ResetPasswordModal
     onClose()
   }
 
+  // Esc와 X로 닫으면 한 번만 보이는 임시 비밀번호가 사라진다. 보이는 동안에는 한 번 묻는다.
+  const handleDismiss = () => {
+    if (confirmDiscardSecret(Boolean(temporary))) handleClose()
+  }
+
   const footer = temporary ? (
     <Button variant="primary" onClick={handleClose}>전달했습니다, 닫기</Button>
   ) : (
@@ -34,7 +40,7 @@ export default function ResetPasswordModal({ user, onClose }: ResetPasswordModal
   )
 
   return (
-    <Modal isOpen={user !== null} title="비밀번호 초기화" onClose={handleClose} footer={footer} isDismissible={false}>
+    <Modal isOpen={user !== null} title="비밀번호 초기화" onClose={handleDismiss} footer={footer} isDismissible={false}>
       {user && temporary ? (
         <TemporaryPassword email={user.email} password={temporary} />
       ) : (
