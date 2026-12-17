@@ -15,9 +15,14 @@ QDRANT_URL="${QDRANT_URL:-http://127.0.0.1:16335}"
 PG_USER="${POSTGRES_USER:-docvec}"
 PG_DB="${POSTGRES_DB:-docvec}"
 
-if [ -z "$SRC" ] || [ ! -f "$SRC/postgres.dump" ] || [ ! -f "$SRC/minio.tar.gz" ] || [ ! -d "$SRC/qdrant" ]; then
+if [ -n "$SRC" ] && [ -f "$SRC/minio.tar.gz" ] && [ ! -f "$SRC/objectstore.tar.gz" ]; then
+  echo "이 백업은 MinIO 시절(2026-12-02 이전)에 뜬 것이라 지금의 객체 저장소(SeaweedFS)에 복원할 수 없습니다." >&2
+  echo "원본 파일은 옛 minio 볼륨에서 따로 꺼내야 합니다." >&2
+  exit 2
+fi
+if [ -z "$SRC" ] || [ ! -f "$SRC/postgres.dump" ] || [ ! -f "$SRC/objectstore.tar.gz" ] || [ ! -d "$SRC/qdrant" ]; then
   echo "사용법: scripts/restore.sh <백업 폴더> --yes" >&2
-  echo "백업 폴더에는 postgres.dump, minio.tar.gz, qdrant/가 있어야 합니다." >&2
+  echo "백업 폴더에는 postgres.dump, objectstore.tar.gz, qdrant/가 있어야 합니다." >&2
   exit 2
 fi
 if [ "$CONFIRM" != "--yes" ]; then
@@ -41,12 +46,12 @@ for file in "$SRC"/qdrant/*.snapshot; do
   echo "  $name"
 done
 
-echo "[3/3] MinIO"
-docker compose stop minio
-minio_container=$(docker compose ps -aq minio)
-docker run --rm -i --volumes-from "$minio_container" --entrypoint sh postgres:16-alpine \
-  -c "find /data -mindepth 1 -delete && tar -xzf - -C /data" < "$SRC/minio.tar.gz"
-docker compose start minio
+echo "[3/3] 객체 저장소(SeaweedFS)"
+docker compose stop objectstore
+store_container=$(docker compose ps -aq objectstore)
+MSYS_NO_PATHCONV=1 docker run --rm -i --volumes-from "$store_container" --entrypoint sh postgres:16-alpine \
+  -c "find /data -mindepth 1 -delete && tar -xzf - -C /data" < "$SRC/objectstore.tar.gz"
+docker compose start objectstore
 
 echo "서비스를 다시 올립니다"
 docker compose start api worker worker-embed worker-extract beat

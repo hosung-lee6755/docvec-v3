@@ -6,7 +6,8 @@
 # 만드는 것
 #   postgres.dump         pg_dump 커스텀 형식(문서, 청크, 권한, 감사 기록)
 #   qdrant/<이름>.snapshot Qdrant 컬렉션 스냅샷(벡터와 키워드 색인)
-#   minio.tar.gz          MinIO 데이터 볼륨(원본 파일과 미리보기)
+#   objectstore.tar.gz    객체 저장소(SeaweedFS) 데이터 볼륨(원본 파일과 미리보기)
+#                         2026-12-02에 MinIO에서 SeaweedFS로 바꿨다. 그 전에 뜬 minio.tar.gz는 형식이 달라 복원할 수 없다
 #   manifest.txt          뜬 시각, 컬렉션 목록, 파일 크기
 #
 # 세 저장소는 문서 id, 저장 키, 점 id로 서로 묶여 있다. 따로 뜬 것을 섞어 복원하면 검색 결과와
@@ -42,10 +43,14 @@ for name in $collections; do
   echo "  $name"
 done
 
-echo "[3/3] MinIO"
-minio_container=$(docker compose ps -q minio)
+echo "[3/3] 객체 저장소(SeaweedFS)"
+store_container=$(docker compose ps -q objectstore)
+if [ -z "$store_container" ]; then
+  echo "objectstore 컨테이너가 떠 있지 않아 원본 파일을 백업할 수 없습니다." >&2
+  exit 1
+fi
 # 이미 받아 둔 postgres 이미지를 tar 실행용으로 쓴다(새 이미지를 내려받지 않는다)
-docker run --rm --volumes-from "$minio_container" --entrypoint tar postgres:16-alpine -czf - -C /data . > "$OUT/minio.tar.gz"
+MSYS_NO_PATHCONV=1 docker run --rm --volumes-from "$store_container" --entrypoint tar postgres:16-alpine -czf - -C /data . > "$OUT/objectstore.tar.gz"
 
 {
   echo "created_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
