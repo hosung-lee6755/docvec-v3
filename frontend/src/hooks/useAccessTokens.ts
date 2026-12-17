@@ -15,6 +15,10 @@ export interface AccessToken {
   last_used_at: string | null
   revoked_at: string | null
   status: TokenStatus
+  /** 사람 계정 토큰은 personal, 외부 시스템(예: EviCase)에 주는 읽기 전용 토큰은 service */
+  kind?: 'personal' | 'service'
+  /** 서비스 토큰이 읽을 수 있는 컬렉션. 개인 토큰은 비어 있다 */
+  collection_ids?: string[] | null
 }
 
 export interface AdminAccessToken extends AccessToken {
@@ -63,6 +67,16 @@ export function useCreateAccessToken() {
   return useMutation({
     mutationFn: async (input: { name: string; expires_in_days: number }) =>
       (await apiClient.post('/users/me/access-tokens', input)).data as IssuedToken,
+    onSuccess: invalidate,
+  })
+}
+
+/** 관리자가 외부 시스템용 읽기 전용 토큰을 발급한다. 원문은 이 응답에만 있다. */
+export function useCreateServiceToken() {
+  const invalidate = useInvalidateTokens()
+  return useMutation({
+    mutationFn: async (input: { name: string; expires_in_days: number; collection_ids: string[] }) =>
+      (await apiClient.post('/admin/service-tokens', input)).data as IssuedToken,
     onSuccess: invalidate,
   })
 }

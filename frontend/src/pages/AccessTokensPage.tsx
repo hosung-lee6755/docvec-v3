@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ShieldOff } from 'lucide-react'
+import { KeyRound, ShieldOff } from 'lucide-react'
+import ServiceTokenModal from '../components/settings/ServiceTokenModal'
 import {
   TOKEN_STATUS_BADGE, TOKEN_STATUS_LABELS, useAllAccessTokens, useRevokeAnyAccessToken,
 } from '../hooks/useAccessTokens'
@@ -16,6 +18,7 @@ export default function AccessTokensPage() {
   const isAdmin = currentUser?.role === 'admin'
   const { data, isLoading, isError, error, refetch } = useAllAccessTokens(isAdmin)
   const revoke = useRevokeAnyAccessToken()
+  const [isServiceModalOpen, setIsServiceModalOpen] = useState(false)
 
   if (!isAdmin) {
     return (
@@ -41,7 +44,13 @@ export default function AccessTokensPage() {
       <PageHeader
         title="외부 에이전트 토큰"
         subtitle="직원이 AI 에이전트에 넣은 개인 접근 토큰입니다. 에이전트는 토큰 주인과 같은 권한으로만 움직이며, 도구 호출 기록은 감사 로그의 ‘외부 에이전트 도구 호출’에서 볼 수 있습니다."
+        actions={(
+          <Button variant="primary" icon={<KeyRound size={14} aria-hidden="true" />} onClick={() => setIsServiceModalOpen(true)}>
+            서비스 토큰 발급
+          </Button>
+        )}
       />
+      <ServiceTokenModal isOpen={isServiceModalOpen} onClose={() => setIsServiceModalOpen(false)} />
       <StatStrip label="토큰 요약">
         <Stat label="전체 토큰" value={items.length} />
         <Stat label="활성 토큰" value={countOf('active')} tone="success" />
@@ -51,8 +60,9 @@ export default function AccessTokensPage() {
 
       <PageBody>
         <Alert tone="info">
-          이 화면은 발급된 토큰을 보고 회수하는 곳입니다. 발급은 계정 설정 &gt; 외부 에이전트에서 합니다. 직원마다 자기 계정으로
-          로그인해 직접 발급하며, 그 화면에 에이전트 연결 방법도 함께 안내되어 있습니다.{' '}
+          이 화면은 발급된 토큰을 보고 회수하는 곳입니다. 직원 개인 토큰은 직원마다 자기 계정으로 로그인해 계정 설정 &gt; 외부 에이전트에서
+          직접 발급하며, 그 화면에 에이전트 연결 방법도 함께 안내되어 있습니다. 사람 계정이 없는 외부 시스템(예: EviCase)에 줄
+          읽기 전용 토큰은 위의 ‘서비스 토큰 발급’에서 만듭니다.{' '}
           <Link to="/settings?tab=agent">계정 설정 &gt; 외부 에이전트로 가기</Link>
         </Alert>
         {data && !data.mcp_enabled && (
@@ -87,6 +97,11 @@ export default function AccessTokensPage() {
                     </td>
                     <td>
                       {t.name}
+                      {t.kind === 'service' && (
+                        <Badge tone="info" title="외부 시스템용 읽기 전용 토큰입니다.">
+                          서비스 · 컬렉션 {t.collection_ids?.length ?? 0}개
+                        </Badge>
+                      )}
                       <span className="ds-cell-sub">{t.token_prefix}…</span>
                     </td>
                     <td>
