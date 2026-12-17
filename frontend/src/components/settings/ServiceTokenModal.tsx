@@ -45,6 +45,12 @@ export default function ServiceTokenModal({ isOpen, onClose }: ServiceTokenModal
     onClose()
   }
 
+  // Esc와 X 버튼으로 닫으면 한 번만 보이는 토큰이 사라진다. 토큰이 화면에 있을 때는 한 번 묻는다.
+  const handleDismiss = () => {
+    if (issuedToken && !window.confirm('토큰을 아직 전달하지 않았다면 닫기 전에 복사하세요. 닫으면 다시 볼 수 없습니다. 닫을까요?')) return
+    handleClose()
+  }
+
   const handleIssue = async () => {
     if (!canIssue) return
     try {
@@ -71,7 +77,7 @@ export default function ServiceTokenModal({ isOpen, onClose }: ServiceTokenModal
   )
 
   return (
-    <Modal isOpen={isOpen} title="서비스 토큰 발급" onClose={handleClose} footer={footer} isDismissible={false}>
+    <Modal isOpen={isOpen} title="서비스 토큰 발급" onClose={handleDismiss} footer={footer} isDismissible={false}>
       {issuedToken ? (
         <div className="user-account-secret">
           <Alert tone="warning">

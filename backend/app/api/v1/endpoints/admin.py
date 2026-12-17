@@ -26,7 +26,8 @@ router = APIRouter()
 
 _EXPORT_MAX_ROWS = 5000
 # 스프레드시트가 칸 맨 앞의 이 글자를 수식으로 실행하지 못하게 작은따옴표를 붙인다.
-_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n")
+_MAX_EXCLUDED_ACTIONS = 20
 
 
 def _audit_filters(
@@ -80,7 +81,7 @@ async def list_audit_logs(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
     # 기존 호출이 위치 인자로 부르므로 새 파라미터는 맨 뒤에 둔다
-    exclude_action: Annotated[list[str] | None, Query()] = None,
+    exclude_action: Annotated[list[str] | None, Query(max_length=_MAX_EXCLUDED_ACTIONS)] = None,
 ):
     require_admin(current_user)
 
@@ -118,7 +119,8 @@ async def list_audit_logs(
 
 def _csv_cell(value: object) -> str:
     text = "" if value is None else str(value)
-    return f"'{text}" if text.startswith(_CSV_FORMULA_PREFIXES) else text
+    # 앞의 공백을 걷어낸 뒤 수식으로 읽는 도구가 있어, 공백 뒤의 위험 글자도 같이 막는다
+    return f"'{text}" if text.lstrip().startswith(_CSV_FORMULA_PREFIXES) or text.startswith(_CSV_FORMULA_PREFIXES) else text
 
 
 @router.get("/admin/audit-logs/export")
@@ -128,7 +130,7 @@ async def export_audit_logs(
     resource_type: str | None = None,
     from_date: datetime | None = None,
     to_date: datetime | None = None,
-    exclude_action: Annotated[list[str] | None, Query()] = None,
+    exclude_action: Annotated[list[str] | None, Query(max_length=_MAX_EXCLUDED_ACTIONS)] = None,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -155,8 +157,13 @@ async def export_audit_logs(
             _csv_cell(row.ip_address), _csv_cell(detail),
         ])
 
+    # 어떤 조각을 내려받았는지 알 수 있도록 조건도 남긴다
+    applied = {"user_id": str(user_id) if user_id else None, "action": action, "resource_type": resource_type,
+               "from_date": from_date.isoformat() if from_date else None,
+               "to_date": to_date.isoformat() if to_date else None, "exclude_action": exclude_action}
     log_audit(db, str(current_user.id), "audit_log.export", "audit_log", None,
-              detail={"rows": len(rows), "truncated": len(rows) >= _EXPORT_MAX_ROWS})
+              detail={"rows": len(rows), "truncated": len(rows) >= _EXPORT_MAX_ROWS,
+                      "filters": {key: value for key, value in applied.items() if value}})
     await db.commit()
 
     # 엑셀이 한글을 깨뜨리지 않도록 BOM을 붙인다

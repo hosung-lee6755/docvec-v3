@@ -223,7 +223,7 @@ async def _call_tool(db, user, token, id_, params: dict) -> dict:
                                                   "error": "daily_limit"})
             # 문구 앞부분은 분당 제한과 같게 둔다(이 문구로 다시 시도 여부를 정하는 클라이언트가 있다)
             return _result(id_, _tool_payload(
-                {"error": "호출이 너무 잦습니다. 오늘 쓸 수 있는 호출 횟수를 넘었습니다. 내일 다시 시도하거나 관리자에게 문의하세요."},
+                {"error": "호출이 너무 잦습니다. 하루 호출 한도를 넘었습니다. 첫 호출 뒤 24시간이 지나면 다시 쓸 수 있으니 그때 다시 시도하거나 관리자에게 문의하세요."},
                 is_error=True))
 
     ctx = ToolContext(db=db, user=user, token=token)

@@ -26,10 +26,20 @@ if [ ! -d "$root" ]; then
   exit 2
 fi
 
-# 이름순이 곧 시간순이다. 최신 것부터 세어 keep개를 건너뛴 나머지가 지울 대상이다.
-{ ls -1 "$root" | grep -E '^[0-9]{8}_[0-9]{6}$' || true; } | sort -r | tail -n +"$((keep + 1))" | while read -r old; do
-  if [ -d "$root/$old" ]; then
-    rm -rf -- "${root:?}/$old"
-    echo "오래된 백업 삭제: $old"
+# 완전한 백업(manifest.txt가 있는 것)만 센다. 중간에 실패한 폴더가 '최근 N개'에 끼면 멀쩡한 옛 백업이 밀려 지워진다.
+# 불완전한 폴더는 지금 진행 중인 백업일 수도 있으므로 지우지 않고 알리기만 한다. 심볼릭 링크는 건드리지 않는다.
+complete=()
+for name in $({ ls -1 "$root" | grep -E '^[0-9]{8}_[0-9]{6}$' || true; } | sort -r); do
+  [ -d "$root/$name" ] && [ ! -L "$root/$name" ] || continue
+  if [ -f "$root/$name/manifest.txt" ]; then
+    complete+=("$name")
+  else
+    echo "불완전한 백업(manifest.txt 없음)은 건드리지 않습니다: $name" >&2
   fi
+done
+
+# 이름순이 곧 시간순이다. 최신 것부터 keep개를 남기고 나머지를 지운다.
+for ((i = keep; i < ${#complete[@]}; i++)); do
+  rm -rf -- "${root:?}/${complete[$i]}"
+  echo "오래된 백업 삭제: ${complete[$i]}"
 done

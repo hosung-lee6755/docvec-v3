@@ -52,14 +52,22 @@ interface EdgeConditionEditorProps {
 export default function EdgeConditionEditor({ condition, isReadOnly, onChange }: EdgeConditionEditorProps) {
   const [fields, setFields] = useState<ConditionFields>(() => parseCondition(condition))
 
+  const [isIncomplete, setIsIncomplete] = useState(false)
+
   const update = (next: Partial<ConditionFields>) => {
     const merged = { ...fields, ...next }
     setFields(merged)
-    onChange(buildCondition(merged.field, merged.kind, merged.text))
+    const built = buildCondition(merged.field, merged.kind, merged.text)
+    // 필드는 적었는데 값이 덜 입력된 상태. 이때 "조건 없음"을 알리면 저장 시 항상 따라가는 연결로 바뀌므로,
+    // 마지막으로 적용된 조건을 그대로 두고 아직 적용되지 않았다고 알린다.
+    const incomplete = merged.field.trim() !== '' && built === null
+    setIsIncomplete(incomplete)
+    if (!incomplete) onChange(built)
   }
 
   const handleClear = () => {
     setFields({ field: '', kind: 'true', text: '' })
+    setIsIncomplete(false)
     onChange(null)
   }
 
@@ -93,6 +101,11 @@ export default function EdgeConditionEditor({ condition, isReadOnly, onChange }:
               onChange={(e) => update({ text: e.target.value })} />
           )}
         </Field>
+      )}
+      {isIncomplete && (
+        <p className="user-settings__muted" role="status">
+          값이 올바르게 입력되지 않아 아직 적용되지 않았습니다. 숫자를 입력하거나 값 종류를 바꾸세요. 그때까지는 마지막으로 적용된 조건이 그대로 남습니다.
+        </p>
       )}
       {!isReadOnly && (fields.field !== '' || condition !== null) && (
         <Button variant="ghost" size="sm" onClick={handleClear}>조건 지우기</Button>

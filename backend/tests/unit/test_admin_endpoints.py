@@ -127,6 +127,31 @@ async def test_export_audit_logs_returns_csv_and_records_the_export():
     db.commit.assert_awaited()
 
 
+def test_csv_cell_defuses_formulas_hidden_behind_leading_whitespace_or_newline():
+    from app.api.v1.endpoints.admin import _csv_cell
+
+    # 일부 스프레드시트·가져오기 도구는 앞의 공백을 걷어낸 뒤 수식으로 읽는다
+    assert _csv_cell(" =SUM(1,1)").startswith("'")
+    assert _csv_cell("\n=1+1").startswith("'")
+    assert _csv_cell("정상 값") == "정상 값"
+
+
+@pytest.mark.asyncio
+async def test_export_audit_logs_records_which_slice_was_downloaded():
+    from uuid import uuid4
+
+    from app.api.v1.endpoints.admin import export_audit_logs
+
+    db = _admin_db([_audit_row()])
+
+    await export_audit_logs(action="login", exclude_action=["connector.sync"],
+                            current_user=MagicMock(role="admin", id=uuid4()), db=db)
+
+    detail = db.add.call_args.args[0].detail
+    assert detail["filters"] == {"action": "login", "exclude_action": ["connector.sync"]}
+    assert detail["rows"] == 1
+
+
 @pytest.mark.asyncio
 async def test_export_audit_logs_defuses_spreadsheet_formulas():
     from app.api.v1.endpoints.admin import export_audit_logs

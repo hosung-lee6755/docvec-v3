@@ -66,6 +66,47 @@ describe('ServiceTokenModal', () => {
     expect(screen.queryByRole('button', { name: '발급' })).not.toBeInTheDocument()
   })
 
+  async function issueToken(onClose = vi.fn()) {
+    createMutateAsync.mockResolvedValue({ token: 'dvp_secret_once', name: 'EviCase 연동' })
+    render(<ServiceTokenModal isOpen onClose={onClose} />)
+    fireEvent.change(screen.getByLabelText('토큰 이름'), { target: { value: 'EviCase 연동' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: '계약 문서' }))
+    fireEvent.click(screen.getByRole('button', { name: '발급' }))
+    await screen.findByLabelText('서비스 토큰 원문')
+    return onClose
+  }
+
+  it('asks before Escape or the X button throws the one-time token away', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const onClose = await issueToken()
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+
+    expect(confirmSpy).toHaveBeenCalledTimes(2)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(screen.getByLabelText('서비스 토큰 원문')).toHaveTextContent('dvp_secret_once')
+  })
+
+  it('closes once the admin confirms', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const onClose = await issueToken()
+
+    fireEvent.click(screen.getByRole('button', { name: '닫기' }))
+
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('the "전달했습니다, 닫기" button closes without asking again', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm')
+    const onClose = await issueToken()
+
+    fireEvent.click(screen.getByRole('button', { name: '전달했습니다, 닫기' }))
+
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
   it('explains what a service token can and cannot do', () => {
     renderModal()
     expect(screen.getByText(/읽기 전용/)).toBeInTheDocument()

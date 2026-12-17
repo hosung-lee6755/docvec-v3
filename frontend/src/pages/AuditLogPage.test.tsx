@@ -72,6 +72,27 @@ describe('AuditLogPage', () => {
     expect(lastFilters().to_date).toBe(new Date('2026-12-17T23:59:59.999').toISOString())
   })
 
+  it('does not hide the very action the admin asked to see', () => {
+    render(<AuditLogPage />)
+    expect(lastFilters().exclude_action).toEqual(['connector.sync'])
+
+    // 숨기기와 같은 액션을 고르면 항상 빈 결과가 되므로, 그때는 숨기기를 적용하지 않는다
+    fireEvent.change(screen.getByLabelText('액션 거르기'), { target: { value: 'connector.sync' } })
+
+    expect(lastFilters().action).toBe('connector.sync')
+    expect(lastFilters().exclude_action).toBeUndefined()
+  })
+
+  it('tells the admin when the CSV download fails instead of failing silently', async () => {
+    downloadCsv.mockRejectedValue(new Error('network'))
+    render(<AuditLogPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'CSV 내려받기' }))
+
+    expect(await screen.findByText(/CSV를 내려받지 못했습니다/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'CSV 내려받기' })).toBeEnabled()
+  })
+
   it('downloads the same filtered set, not just the page on screen', () => {
     render(<AuditLogPage />)
     fireEvent.change(screen.getByLabelText('시작일'), { target: { value: '2026-12-01' } })

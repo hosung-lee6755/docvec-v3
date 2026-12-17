@@ -284,7 +284,7 @@ async def test_daily_call_cap_stops_a_runaway_client_and_keeps_the_known_message
     message = json.loads(resp["result"]["content"][0]["text"])["error"]
     # 분당 제한과 같은 문구로 시작해, 이 문구로 다시 시도 여부를 정하는 쪽(EviCase)이 그대로 동작한다
     assert message.startswith("호출이 너무 잦습니다")
-    assert "오늘" in message
+    assert "하루 호출 한도" in message and "24시간" in message
     assert ("mcp_call_day", settings.mcp_calls_per_day, 86400) in seen
     row = await world.db.scalar(select(AuditLog).where(AuditLog.action == "mcp.tool_call",
                                                        AuditLog.user_id == world.alice.id))

@@ -4,7 +4,7 @@ import { downloadAuditLogsCsv, useAuditLogs } from '../hooks/useAudit'
 import type { AuditLogFilters, AuditLogItem } from '../hooks/useAudit'
 import { useAuthStore } from '../store/authStore'
 import { describeAuditDetail } from '../lib/auditDetail'
-import { Button, EmptyState, ErrorAlert, Input, Page, PageBody, PageHeader, Select, Spinner, Stat, StatStrip, Toolbar } from '../components/ui'
+import { Alert, Button, EmptyState, ErrorAlert, Input, Page, PageBody, PageHeader, Select, Spinner, Stat, StatStrip, Toolbar } from '../components/ui'
 
 const PAGE_SIZE = 50
 
@@ -77,6 +77,7 @@ export default function AuditLogPage() {
   const [toDay, setToDay] = useState('')
   const [isHidingNoise, setIsHidingNoise] = useState(true)
   const [isExporting, setIsExporting] = useState(false)
+  const [exportError, setExportError] = useState<string | null>(null)
   const [page, setPage] = useState(0)
 
   // 화면 조회와 CSV 내려받기가 같은 조건을 쓴다(쪽 나누기만 다르다)
@@ -84,7 +85,8 @@ export default function AuditLogPage() {
     action: action || undefined,
     from_date: startOfDay(fromDay),
     to_date: endOfDay(toDay),
-    exclude_action: isHidingNoise ? NOISY_ACTIONS : undefined,
+    // 숨길 액션을 직접 골랐다면 숨기지 않는다(고른 액션이 곧 제외돼 결과가 항상 비게 된다)
+    exclude_action: isHidingNoise && !NOISY_ACTIONS.includes(action) ? NOISY_ACTIONS : undefined,
   }
   const { data, isLoading, isError, error, refetch } = useAuditLogs({
     ...filters,
@@ -94,8 +96,11 @@ export default function AuditLogPage() {
 
   const handleExport = async () => {
     setIsExporting(true)
+    setExportError(null)
     try {
       await downloadAuditLogsCsv(filters)
+    } catch {
+      setExportError('CSV를 내려받지 못했습니다. 잠시 뒤 다시 시도하세요.')
     } finally {
       setIsExporting(false)
     }
@@ -172,6 +177,7 @@ export default function AuditLogPage() {
       </Toolbar>
 
       <PageBody>
+        {exportError && <Alert tone="danger">{exportError}</Alert>}
         {isLoading && <Spinner />}
         {isError && <ErrorAlert error={error} message="감사 로그를 불러오지 못했습니다." onRetry={() => refetch()} />}
         {!isLoading && !isError && items.length === 0 && (

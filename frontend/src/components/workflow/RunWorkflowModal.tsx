@@ -61,6 +61,15 @@ export default function RunWorkflowModal({
     return block.label || getBlockMeta(block.block_type).label
   }
 
+  // 목록에는 게시된 버전만 있다. 선택된 버전이 목록에 없으면 화면에 보이는 것과 다른 버전이 실행되므로
+  // 목록의 최신 게시 버전으로 맞춘다(목록을 아직 못 불러왔으면 그대로 둔다).
+  const publishedVersions = (versionsData?.items ?? []).filter((v) => v.published_at)
+  const latestPublishedId = [...publishedVersions].sort((a, b) => b.version_number - a.version_number)[0]?.id
+  const effectiveVersionId =
+    publishedVersions.length === 0 || publishedVersions.some((v) => v.id === runVersionId)
+      ? runVersionId
+      : latestPublishedId ?? runVersionId
+
   const canStart = targetType === 'document' ? !!documentId : !!collectionId
 
   const handleStart = async () => {
@@ -69,7 +78,7 @@ export default function RunWorkflowModal({
     try {
       result = await runWorkflow.mutateAsync({
         workflowId,
-        versionId: runVersionId,
+        versionId: effectiveVersionId,
         documentId: targetType === 'document' ? documentId : undefined,
         collectionId: targetType === 'collection' ? collectionId : undefined,
       })
@@ -110,9 +119,9 @@ export default function RunWorkflowModal({
 
         <Field label="실행 버전">
           {(id) => (
-            <Select id={id} value={runVersionId} onChange={(e) => setRunVersionId(e.target.value)}>
+            <Select id={id} value={effectiveVersionId} onChange={(e) => setRunVersionId(e.target.value)}>
               {/* 편집기가 "게시된 버전만 실행할 수 있습니다"라고 안내하므로 초안은 고르지 못하게 뺀다 */}
-              {versionsData?.items.filter((v) => v.published_at).map((v) => (
+              {publishedVersions.map((v) => (
                 <option key={v.id} value={v.id}>
                   v{v.version_number} (게시됨){v.id === versionId ? ' — 지금 보는 버전' : ''}
                 </option>

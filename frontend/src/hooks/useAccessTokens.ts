@@ -78,6 +78,8 @@ export function useCreateServiceToken() {
     mutationFn: async (input: { name: string; expires_in_days: number; collection_ids: string[] }) =>
       (await apiClient.post('/admin/service-tokens', input)).data as IssuedToken,
     onSuccess: invalidate,
+    // 발급 응답에는 토큰 원문이 들어 있다. 창을 닫은 뒤에는 조회 캐시에 남지 않게 한다.
+    gcTime: 0,
   })
 }
 

@@ -119,7 +119,7 @@ def _document_name(document) -> str:
 
 
 def _notify_about_document(db, document, *, kind: str, title: str, body: str | None, include_admins: bool,
-                           once: bool = False) -> int:
+                           once: bool = False, dedupe_suffix: str = "") -> int:
     # 문서에서 값을 꺼내다 나는 오류도 처리를 막으면 안 된다. notify 밖에서 나는 오류라 여기서 따로 막는다
     try:
         document_id = str(document.id)
@@ -130,26 +130,32 @@ def _notify_about_document(db, document, *, kind: str, title: str, body: str | N
         return 0
     return notify(
         db, kind=kind, title=full_title, body=body, link=f"/documents/{document_id}",
-        resource_type="document", resource_id=document_id, user_ids=user_ids, include_admins=include_admins,
-        once=once,
+        resource_type="document", resource_id=f"{document_id}{dedupe_suffix}", user_ids=user_ids,
+        include_admins=include_admins, once=once,
     )
 
 
 def notify_document_expiring(db, document, days_left: int) -> int:
     """만료일이 다가온 문서를 올린 사람에게 알린다. 점검이 반복돼도 문서당 한 번만 알린다."""
     when = "오늘 만료됩니다" if days_left <= 0 else f"{days_left}일 뒤 만료됩니다"
+    # 만료일을 늘렸다가 새 만료일이 다가오면 다시 알려야 하므로, 중복 확인 기준에 만료 날짜를 넣는다
+    expires_at = getattr(document, "expires_at", None)
+    suffix = f":{expires_at:%Y-%m-%d}" if expires_at else ""
     return _notify_about_document(
         db, document, kind=KIND_DOCUMENT_EXPIRING, title="곧 만료되는 문서가 있습니다",
         body=f"{when}. 만료되면 보관 처리되어 검색과 답변에서 빠집니다. 계속 쓰려면 만료일을 늘려 주세요.",
-        include_admins=False, once=True,
+        include_admins=False, once=True, dedupe_suffix=suffix,
     )
 
 
 def notify_document_expired(db, document) -> int:
+    # 복원했다가 다시 만료되는 경우도 알려야 하므로, 만료 날짜를 중복 확인 기준에 넣는다
+    expires_at = getattr(document, "expires_at", None)
+    suffix = f":{expires_at:%Y-%m-%d}" if expires_at else ""
     return _notify_about_document(
         db, document, kind=KIND_DOCUMENT_EXPIRED, title="문서가 만료되어 보관 처리되었습니다",
         body="검색과 답변에서 빠졌습니다. 다시 쓰려면 문서 화면에서 복원하세요.",
-        include_admins=False, once=True,
+        include_admins=False, once=True, dedupe_suffix=suffix,
     )
 
 

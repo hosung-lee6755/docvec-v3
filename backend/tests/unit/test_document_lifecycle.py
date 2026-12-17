@@ -369,7 +369,8 @@ def _notified(world, kind: str) -> set[str]:
     from app.db.models.notification import Notification
 
     rows = world.db.query(Notification).filter(Notification.user_id == world.owner.id, Notification.kind == kind).all()
-    return {row.resource_id for row in rows}
+    # resource_id는 "문서ID:만료날짜"다(만료일이 바뀌면 다시 알리려고). 문서 ID만 비교한다
+    return {row.resource_id.split(":")[0] for row in rows}
 
 
 def test_expiry_warning_covers_only_documents_expiring_within_the_window_and_is_not_repeated(world):
@@ -386,6 +387,19 @@ def test_expiry_warning_covers_only_documents_expiring_within_the_window_and_is_
     assert str(later.id) not in _notified(world, "document_expiring")
     # 다음 점검에서는 이미 알린 문서를 다시 알리지 않는다
     assert soon not in lc.warn_expiring_documents_sync(world.db, within_days=7)
+
+
+def test_expiry_warning_is_sent_again_after_the_expiry_date_was_extended(world):
+    doc = world.doc(expires_at=datetime.now(timezone.utc) + timedelta(days=3))
+    world.db.commit()
+    assert doc in lc.warn_expiring_documents_sync(world.db, within_days=7)
+    world.db.commit()
+
+    # 만료일을 미뤘다가 새 만료일이 다시 다가오면 그때는 새로 알려야 한다
+    doc.expires_at = datetime.now(timezone.utc) + timedelta(days=5)
+    world.db.commit()
+
+    assert doc in lc.warn_expiring_documents_sync(world.db, within_days=7)
 
 
 def test_expiry_sweep_tells_the_uploader_the_document_was_archived(world):

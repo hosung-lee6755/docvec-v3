@@ -61,6 +61,21 @@ describe('EdgeConditionEditor', () => {
     expect(lastCall(onChange)).toEqual({ output_field: 'level', equals: 3 })
   })
 
+  it('does not silently turn a half-edited condition into "always follow"', () => {
+    const onChange = setup({ output_field: 'level', equals: true })
+
+    fireEvent.change(screen.getByLabelText('값 종류'), { target: { value: 'number' } })
+
+    // 숫자 칸이 비어 있는 동안 "조건 없음"을 알리면, 저장했을 때 그 연결이 항상 따라가는 연결로 바뀐다
+    expect(onChange).not.toHaveBeenCalled()
+    expect(screen.getByText(/아직 적용되지 않았습니다/)).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('일치할 값'), { target: { value: '3' } })
+
+    expect(lastCall(onChange)).toEqual({ output_field: 'level', equals: 3 })
+    expect(screen.queryByText(/아직 적용되지 않았습니다/)).not.toBeInTheDocument()
+  })
+
   it('prefills from a saved condition', () => {
     setup({ output_field: 'is_valid', equals: false })
 

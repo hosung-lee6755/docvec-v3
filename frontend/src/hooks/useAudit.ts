@@ -56,6 +56,9 @@ export async function downloadAuditLogsCsv(filters: Omit<AuditLogFilters, 'limit
   const link = document.createElement('a')
   link.href = url
   link.download = 'audit-logs.csv'
+  // 일부 브라우저는 문서에 붙지 않은 링크나 바로 해제한 주소의 다운로드를 놓친다
+  document.body.appendChild(link)
   link.click()
-  URL.revokeObjectURL(url)
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
