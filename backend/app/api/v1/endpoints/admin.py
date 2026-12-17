@@ -1,8 +1,12 @@
+import csv
 import hmac
+import io
+import json
 from datetime import datetime
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import PlainTextResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select
@@ -15,8 +19,53 @@ from app.db.models.user import User
 from app.db.session import get_db
 from app.core.config import settings
 from app.services import metrics
+from app.services.audit import log_audit
 
 router = APIRouter()
+
+
+_EXPORT_MAX_ROWS = 5000
+# 스프레드시트가 칸 맨 앞의 이 글자를 수식으로 실행하지 못하게 작은따옴표를 붙인다.
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _audit_filters(
+    user_id: UUID | None,
+    action: str | None,
+    resource_type: str | None,
+    from_date: datetime | None,
+    to_date: datetime | None,
+    exclude_action: list[str] | None,
+) -> list:
+    filters = []
+    if user_id is not None:
+        filters.append(AuditLog.user_id == str(user_id))
+    if action is not None:
+        filters.append(AuditLog.action == action)
+    if resource_type is not None:
+        filters.append(AuditLog.resource_type == resource_type)
+    if from_date is not None:
+        filters.append(AuditLog.created_at >= from_date)
+    if to_date is not None:
+        filters.append(AuditLog.created_at <= to_date)
+    if exclude_action:
+        filters.append(AuditLog.action.notin_(exclude_action))
+    return filters
+
+
+async def _actor_names(db: AsyncSession, rows: list[AuditLog]) -> dict[str, tuple[str, str]]:
+    """기록에 남은 사용자 ID를 이름·이메일로 바꾼다. 삭제된 사용자나 로그인 실패는 빈 채로 둔다."""
+    user_ids = {row.user_id for row in rows if row.user_id}
+    if not user_ids:
+        return {}
+    found = (await db.execute(select(User.id, User.username, User.email).where(User.id.in_(user_ids)))).all()
+    return {str(user_id): (username, email) for user_id, username, email in found}
+
+
+def _actor_of(actors: dict[str, tuple[str, str]], row: AuditLog) -> tuple[str | None, str | None]:
+    if not row.user_id:
+        return None, None
+    return actors.get(str(row.user_id), (None, None))
 
 
 @router.get("/admin/audit-logs")
@@ -30,20 +79,12 @@ async def list_audit_logs(
     offset: int = Query(0, ge=0),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
+    # 기존 호출이 위치 인자로 부르므로 새 파라미터는 맨 뒤에 둔다
+    exclude_action: Annotated[list[str] | None, Query()] = None,
 ):
     require_admin(current_user)
 
-    filters = []
-    if user_id is not None:
-        filters.append(AuditLog.user_id == str(user_id))
-    if action is not None:
-        filters.append(AuditLog.action == action)
-    if resource_type is not None:
-        filters.append(AuditLog.resource_type == resource_type)
-    if from_date is not None:
-        filters.append(AuditLog.created_at >= from_date)
-    if to_date is not None:
-        filters.append(AuditLog.created_at <= to_date)
+    filters = _audit_filters(user_id, action, resource_type, from_date, to_date, exclude_action)
 
     total = await db.scalar(select(func.count(AuditLog.id)).where(*filters)) or 0
     rows = (
@@ -55,23 +96,75 @@ async def list_audit_logs(
             .offset(offset)
         )
     ).all()
+    actors = await _actor_names(db, rows)
 
-    return {
-        "total": total,
-        "items": [
-            {
-                "id": str(row.id),
-                "user_id": str(row.user_id) if row.user_id else None,
-                "action": row.action,
-                "resource_type": row.resource_type,
-                "resource_id": row.resource_id,
-                "detail": row.detail,
-                "ip_address": row.ip_address,
-                "created_at": row.created_at,
-            }
-            for row in rows
-        ],
-    }
+    items = []
+    for row in rows:
+        username, email = _actor_of(actors, row)
+        items.append({
+            "id": str(row.id),
+            "user_id": str(row.user_id) if row.user_id else None,
+            "username": username,
+            "email": email,
+            "action": row.action,
+            "resource_type": row.resource_type,
+            "resource_id": row.resource_id,
+            "detail": row.detail,
+            "ip_address": row.ip_address,
+            "created_at": row.created_at,
+        })
+    return {"total": total, "items": items}
+
+
+def _csv_cell(value: object) -> str:
+    text = "" if value is None else str(value)
+    return f"'{text}" if text.startswith(_CSV_FORMULA_PREFIXES) else text
+
+
+@router.get("/admin/audit-logs/export")
+async def export_audit_logs(
+    user_id: UUID | None = None,
+    action: str | None = None,
+    resource_type: str | None = None,
+    from_date: datetime | None = None,
+    to_date: datetime | None = None,
+    exclude_action: Annotated[list[str] | None, Query()] = None,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """같은 조건의 감사 로그를 CSV로 내려받는다(최대 5000건, 최신순). 내려받은 사실도 감사 기록에 남긴다."""
+    require_admin(current_user)
+
+    filters = _audit_filters(user_id, action, resource_type, from_date, to_date, exclude_action)
+    rows = (
+        await db.scalars(
+            select(AuditLog).where(*filters).order_by(AuditLog.created_at.desc()).limit(_EXPORT_MAX_ROWS)
+        )
+    ).all()
+    actors = await _actor_names(db, rows)
+
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["시각", "사용자", "이메일", "액션", "리소스 유형", "리소스 ID", "IP", "상세"])
+    for row in rows:
+        username, email = _actor_of(actors, row)
+        detail = json.dumps(row.detail, ensure_ascii=False) if row.detail else ""
+        writer.writerow([
+            _csv_cell(row.created_at.isoformat() if row.created_at else ""), _csv_cell(username), _csv_cell(email),
+            _csv_cell(row.action), _csv_cell(row.resource_type), _csv_cell(row.resource_id),
+            _csv_cell(row.ip_address), _csv_cell(detail),
+        ])
+
+    log_audit(db, str(current_user.id), "audit_log.export", "audit_log", None,
+              detail={"rows": len(rows), "truncated": len(rows) >= _EXPORT_MAX_ROWS})
+    await db.commit()
+
+    # 엑셀이 한글을 깨뜨리지 않도록 BOM을 붙인다
+    return Response(
+        content="﻿" + buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="audit-logs.csv"'},
+    )
 
 
 @router.get("/admin/usage")

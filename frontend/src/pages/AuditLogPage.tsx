@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { ScrollText, ShieldOff } from 'lucide-react'
-import { useAuditLogs } from '../hooks/useAudit'
-import type { AuditLogItem } from '../hooks/useAudit'
+import { Download, ScrollText, ShieldOff } from 'lucide-react'
+import { downloadAuditLogsCsv, useAuditLogs } from '../hooks/useAudit'
+import type { AuditLogFilters, AuditLogItem } from '../hooks/useAudit'
 import { useAuthStore } from '../store/authStore'
-import { Button, EmptyState, ErrorAlert, Page, PageBody, PageHeader, Select, Spinner, Stat, StatStrip, Toolbar } from '../components/ui'
+import { describeAuditDetail } from '../lib/auditDetail'
+import { Button, EmptyState, ErrorAlert, Input, Page, PageBody, PageHeader, Select, Spinner, Stat, StatStrip, Toolbar } from '../components/ui'
 
 const PAGE_SIZE = 50
 
@@ -47,7 +48,15 @@ const ACTION_LABELS: Record<string, string> = {
   'pii.reveal_request.approve': '민감정보 열람 승인',
   'pii.reveal_request.reject': '민감정보 열람 반려',
   'pii.reveal_request.revoke': '민감정보 열람 회수',
+  'audit_log.export': '감사 로그 내려받기',
 }
+
+// 30분마다 쌓여 정작 중요한 기록을 가리는 기록. 기본으로 숨기고, 필요하면 켠다.
+const NOISY_ACTIONS = ['connector.sync']
+
+// 날짜 칸의 값(YYYY-MM-DD)을 그날의 시작·끝 시각으로 바꾼다. 끝 날짜는 그날 전체를 포함한다.
+const startOfDay = (day: string) => (day ? new Date(`${day}T00:00:00`).toISOString() : undefined)
+const endOfDay = (day: string) => (day ? new Date(`${day}T23:59:59.999`).toISOString() : undefined)
 
 // 원문이나 추적 기록을 열어 본 행. 누가 무엇을 봤는지 확인해야 하므로 주의 색을 쓴다.
 const EXPOSURE_ACTIONS = new Set([
@@ -64,13 +73,33 @@ function rowClassName(row: AuditLogItem): string | undefined {
 export default function AuditLogPage() {
   const currentUser = useAuthStore((s) => s.user)
   const [action, setAction] = useState('')
+  const [fromDay, setFromDay] = useState('')
+  const [toDay, setToDay] = useState('')
+  const [isHidingNoise, setIsHidingNoise] = useState(true)
+  const [isExporting, setIsExporting] = useState(false)
   const [page, setPage] = useState(0)
 
-  const { data, isLoading, isError, error, refetch } = useAuditLogs({
+  // 화면 조회와 CSV 내려받기가 같은 조건을 쓴다(쪽 나누기만 다르다)
+  const filters: Omit<AuditLogFilters, 'limit' | 'offset'> = {
     action: action || undefined,
+    from_date: startOfDay(fromDay),
+    to_date: endOfDay(toDay),
+    exclude_action: isHidingNoise ? NOISY_ACTIONS : undefined,
+  }
+  const { data, isLoading, isError, error, refetch } = useAuditLogs({
+    ...filters,
     limit: PAGE_SIZE,
     offset: page * PAGE_SIZE,
   })
+
+  const handleExport = async () => {
+    setIsExporting(true)
+    try {
+      await downloadAuditLogsCsv(filters)
+    } finally {
+      setIsExporting(false)
+    }
+  }
 
   if (currentUser?.role !== 'admin') {
     return (
@@ -111,6 +140,35 @@ export default function AuditLogPage() {
             <option key={key} value={key}>{label}</option>
           ))}
         </Select>
+        <Input
+          type="date"
+          aria-label="시작일"
+          value={fromDay}
+          max={toDay || undefined}
+          onChange={(e) => { setFromDay(e.target.value); setPage(0) }}
+          style={{ width: 'auto' }}
+        />
+        <span className="ds-cell-muted" aria-hidden="true">~</span>
+        <Input
+          type="date"
+          aria-label="종료일"
+          value={toDay}
+          min={fromDay || undefined}
+          onChange={(e) => { setToDay(e.target.value); setPage(0) }}
+          style={{ width: 'auto' }}
+        />
+        <label style={{ display: 'inline-flex', gap: 'var(--space-2)', alignItems: 'center', fontSize: 'var(--text-sm)' }}>
+          <input
+            type="checkbox"
+            checked={isHidingNoise}
+            onChange={(e) => { setIsHidingNoise(e.target.checked); setPage(0) }}
+          />
+          원천 동기화 기록 숨기기
+        </label>
+        <Button variant="secondary" size="sm" icon={<Download size={14} aria-hidden="true" />}
+          disabled={isExporting} onClick={handleExport}>
+          CSV 내려받기
+        </Button>
       </Toolbar>
 
       <PageBody>
@@ -128,6 +186,7 @@ export default function AuditLogPage() {
                 <thead>
                   <tr>
                     <th scope="col">시각</th>
+                    <th scope="col">사용자</th>
                     <th scope="col">액션</th>
                     <th scope="col">리소스 유형</th>
                     <th scope="col">리소스 ID</th>
@@ -141,13 +200,23 @@ export default function AuditLogPage() {
                       <td className="ds-cell-muted" style={{ whiteSpace: 'nowrap' }}>
                         {new Date(row.created_at).toLocaleString('ko-KR')}
                       </td>
+                      <td>
+                        {row.username || row.email ? (
+                          <>
+                            {row.username}
+                            {row.email && <span className="ds-cell-sub">{row.email}</span>}
+                          </>
+                        ) : (
+                          <span className="ds-cell-muted">알 수 없음</span>
+                        )}
+                      </td>
                       <td style={{ fontWeight: 500 }}>{ACTION_LABELS[row.action] ?? row.action}</td>
                       <td>{row.resource_type ?? '-'}</td>
                       <td style={{ fontFamily: 'var(--font-mono)', fontSize: 'var(--text-xs)' }}>{row.resource_id ?? '-'}</td>
                       <td className="ds-cell-muted">{row.ip_address ?? '-'}</td>
                       <td className="ds-cell-muted" style={{ fontSize: 'var(--text-xs)', maxWidth: 320, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                         title={row.detail ? JSON.stringify(row.detail) : undefined}>
-                        {row.detail ? JSON.stringify(row.detail) : '-'}
+                        {describeAuditDetail(row.detail)}
                       </td>
                     </tr>
                   ))}
