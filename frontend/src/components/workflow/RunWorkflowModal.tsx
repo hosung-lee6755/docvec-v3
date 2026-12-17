@@ -12,18 +12,9 @@ import {
 } from '../../hooks/useWorkflows'
 import { getBlockMeta } from '../../lib/workflowBlocks'
 import { Alert, Badge, Button, ErrorAlert, Field, Modal, Select } from '../ui'
-import type { BadgeTone } from '../ui/classes'
+import { runStatusBadge } from './runStatus'
 import { explainFailure } from '../../lib/apiError'
 import '../../styles/screens/pipeline.css'
-
-const RUN_STATUS_BADGE: Record<string, { label: string; tone: BadgeTone }> = {
-  QUEUED: { label: '대기 중', tone: 'neutral' },
-  RUNNING: { label: '실행 중', tone: 'info' },
-  COMPLETED: { label: '완료', tone: 'success' },
-  FAILED: { label: '실패', tone: 'danger' },
-  CANCELLED: { label: '취소됨', tone: 'neutral' },
-  PENDING: { label: '대기', tone: 'neutral' },
-}
 
 interface RunWorkflowModalProps {
   workflowId: string
@@ -120,9 +111,10 @@ export default function RunWorkflowModal({
         <Field label="실행 버전">
           {(id) => (
             <Select id={id} value={runVersionId} onChange={(e) => setRunVersionId(e.target.value)}>
-              {versionsData?.items.map((v) => (
+              {/* 편집기가 "게시된 버전만 실행할 수 있습니다"라고 안내하므로 초안은 고르지 못하게 뺀다 */}
+              {versionsData?.items.filter((v) => v.published_at).map((v) => (
                 <option key={v.id} value={v.id}>
-                  v{v.version_number}{v.published_at ? ' (발행됨)' : ' (초안)'}{v.id === versionId ? ' — 현재 편집 중' : ''}
+                  v{v.version_number} (게시됨){v.id === versionId ? ' — 지금 보는 버전' : ''}
                 </option>
               ))}
             </Select>
@@ -201,8 +193,8 @@ export default function RunWorkflowModal({
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
               <strong style={{ fontSize: 'var(--text-sm)' }}>진행 상황</strong>
-              <Badge tone={RUN_STATUS_BADGE[activeRun.status]?.tone ?? 'neutral'} hasDot>
-                {RUN_STATUS_BADGE[activeRun.status]?.label ?? activeRun.status}
+              <Badge tone={runStatusBadge(activeRun.status).tone} hasDot>
+                {runStatusBadge(activeRun.status).label}
               </Badge>
               {isRunActive && (
                 <Loader2 size={13} className="wf-step__icon--primary pipeline-spin" aria-hidden="true" />
@@ -231,7 +223,7 @@ export default function RunWorkflowModal({
                     <StepIcon status={step.status} />
                     <span className="wf-step__name">{blockName(step.block_instance_id)}</span>
                     <span className="wf-step__status">
-                      {RUN_STATUS_BADGE[step.status]?.label ?? step.status}
+                      {runStatusBadge(step.status).label}
                     </span>
                   </div>
                   {step.error_message && (
@@ -268,8 +260,8 @@ export default function RunWorkflowModal({
                       gap: 'var(--space-2)',
                     }}
                   >
-                    <Badge tone={RUN_STATUS_BADGE[r.status]?.tone ?? 'neutral'} hasDot>
-                      {RUN_STATUS_BADGE[r.status]?.label ?? r.status}
+                    <Badge tone={runStatusBadge(r.status).tone} hasDot>
+                      {runStatusBadge(r.status).label}
                     </Badge>
                     <span style={{ color: 'var(--color-text-secondary)' }}>
                       {new Date(r.created_at).toLocaleString('ko-KR')}

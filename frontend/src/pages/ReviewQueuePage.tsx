@@ -131,7 +131,7 @@ export default function ReviewQueuePage() {
               선택 반려
             </Button>
             <Button size="sm" variant="secondary" disabled={isBusy || actionable.length === 0} onClick={() => runBulk(actionable, true, '목록의')}>
-              전체 승인하고 계속
+              {filter === 'all' ? '전체' : '이 목록'} 승인하고 계속 ({actionable.length}건)
             </Button>
           </div>
         )}

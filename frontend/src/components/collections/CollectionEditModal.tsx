@@ -311,7 +311,7 @@ export function CollectionEditModal({ collection, projects, routeProjectId, onCl
           >
             {(id) => (
               <Select id={id} value={projectId} onChange={(e) => handleProjectChange(e.target.value)}>
-                <option value="">개인 컬렉션 (프로젝트 없음)</option>
+                <option value="" disabled={!!collection.project_id}>개인 컬렉션 (프로젝트 없음)</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>{p.name}</option>
                 ))}

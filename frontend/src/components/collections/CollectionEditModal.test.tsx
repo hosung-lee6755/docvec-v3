@@ -71,3 +71,21 @@ describe('CollectionEditModal 재처리 버튼', () => {
     expect(reprocessFromStart).not.toHaveBeenCalled()
   })
 })
+
+describe('CollectionEditModal 프로젝트 선택', () => {
+  const projects = [{ id: 'p-1', name: '영업 프로젝트' }] as never
+
+  it('프로젝트에 속한 컬렉션은 개인 컬렉션으로 되돌리는 선택지를 고를 수 없다', () => {
+    render(<CollectionEditModal collection={collection} projects={projects} routeProjectId={undefined} onClose={vi.fn()} />)
+
+    // 서버는 프로젝트 해제를 지원하지 않아, 골라도 저장되지 않고 조용히 무시된다
+    expect(screen.getByRole('option', { name: '개인 컬렉션 (프로젝트 없음)' })).toBeDisabled()
+  })
+
+  it('개인 컬렉션이면 현재 값인 개인 컬렉션 선택지가 그대로 살아 있다', () => {
+    const personal = { ...collection, project_id: null } as unknown as Collection
+    render(<CollectionEditModal collection={personal} projects={projects} routeProjectId={undefined} onClose={vi.fn()} />)
+
+    expect(screen.getByRole('option', { name: '개인 컬렉션 (프로젝트 없음)' })).toBeEnabled()
+  })
+})

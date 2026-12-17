@@ -201,7 +201,7 @@ function SystemPromptSection() {
   return (
     <SectionCard title="시스템 프롬프트" icon={<Bot size={16} />}>
       <p className="user-settings__muted">
-        AI 답변 생성 시 사용할 지침을 직접 지정할 수 있습니다. 비워두면 기본 지침이 사용됩니다.
+        AI 답변 생성 시 사용할 지침을 직접 지정할 수 있습니다. 지정하지 않으면 기본 지침이 사용되고, 직접 지정한 뒤에는 '기본값으로 초기화'로 돌아갈 수 있습니다.
       </p>
       <Field label="지침 내용">
         {(id) => (

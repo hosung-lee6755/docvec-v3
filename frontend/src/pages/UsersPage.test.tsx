@@ -23,6 +23,7 @@ vi.mock('../hooks/useUsers', () => ({
         { ...base, id: 'me', email: 'admin@corp.local', username: '관리자', role: 'admin', auth_source: 'local' },
         { ...base, id: 'u-1', email: 'kim@corp.local', username: '김직원', auth_source: 'local' },
         { ...base, id: 'u-2', email: 'ad@corp.local', username: 'AD직원', auth_source: 'ldap' },
+        { ...base, id: 'u-sys', email: 'connector-1@system.invalid', username: '[원천] 공유', auth_source: 'system', is_active: false },
       ],
     },
   }),
@@ -78,6 +79,15 @@ describe('UsersPage account management', () => {
     expect(screen.getByText(/외부 에이전트 토큰도 모두 회수됩니다/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '초기화' }))
     expect(resetMutate).toHaveBeenCalledWith('u-1')
+  })
+
+  it('counts only real accounts in the summary, not system or connector accounts', () => {
+    render(<UsersPage />)
+
+    // 시스템·원천 연결 계정은 직원이 아니므로 전체·비활성 집계에서 뺀다
+    const statLabel = (name: string) => screen.getByText(name, { selector: '.ds-stat__label' })
+    expect(statLabel('전체 사용자').parentElement).toHaveTextContent('3')
+    expect(statLabel('비활성').parentElement).toHaveTextContent('0')
   })
 
   it('hides account creation while directory login is on', () => {

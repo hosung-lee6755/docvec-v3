@@ -145,7 +145,7 @@ export function CollectionsTable({
                 <ReembedNote collection={col} />
               </td>
               <td className="ds-cell-muted" style={{ whiteSpace: 'nowrap' }}>
-                {col.chunk_max_tokens}자 / 겹침 {col.chunk_overlap_tokens}자
+                {col.chunk_max_tokens}토큰 / 겹침 {col.chunk_overlap_tokens}토큰
               </td>
               <td className="ds-cell-muted" style={{ whiteSpace: 'nowrap' }}>
                 {new Date(col.created_at).toLocaleDateString('ko-KR')}

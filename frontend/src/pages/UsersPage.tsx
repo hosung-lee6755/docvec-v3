@@ -48,8 +48,10 @@ export default function UsersPage() {
   }
 
   const users = data?.items ?? []
-  const adminCount = users.filter((u) => u.role === 'admin').length
-  const inactiveCount = users.filter((u) => !u.is_active).length
+  // 집계는 실제 직원 계정만 센다. 시스템·원천 연결 계정은 항상 비활성이라 퇴사자처럼 보이게 만든다.
+  const staff = users.filter((u) => u.id !== SYSTEM_USER_ID && u.auth_source !== 'system')
+  const adminCount = staff.filter((u) => u.role === 'admin').length
+  const inactiveCount = staff.filter((u) => !u.is_active).length
 
   const handleRoleChange = (id: string, role: 'viewer' | 'editor' | 'admin') => {
     updateUser.mutate({ id, payload: { role } })
@@ -90,7 +92,7 @@ export default function UsersPage() {
         )}
       />
       <StatStrip>
-        <Stat label="전체 사용자" value={users.length} />
+        <Stat label="전체 사용자" value={staff.length} />
         <Stat label="관리자" value={adminCount} />
         <Stat label="비활성" value={inactiveCount} tone={inactiveCount > 0 ? 'warning' : 'default'} />
       </StatStrip>

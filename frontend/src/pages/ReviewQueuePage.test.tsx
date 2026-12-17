@@ -64,9 +64,21 @@ describe('ReviewQueuePage bulk review', () => {
   it('approves every document that has a run with one click', () => {
     renderPage()
 
-    fireEvent.click(screen.getByRole('button', { name: '전체 승인하고 계속' }))
+    fireEvent.click(screen.getByRole('button', { name: /^전체 승인하고 계속/ }))
 
     expect(bulkApproveMutate).toHaveBeenCalledWith(['run-a', 'run-b'], expect.anything())
+  })
+
+  it('says "this list" and the count while a filter narrows what the approve-all button covers', () => {
+    renderPage()
+    expect(screen.getByRole('button', { name: '전체 승인하고 계속 (2건)' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByText('개인정보 조치 결정 대기', { selector: '.ds-stat__label' }))
+
+    // 필터로 줄어든 목록만 승인하므로 "전체"라고 쓰면 안 된다
+    expect(screen.queryByRole('button', { name: /^전체 승인하고 계속/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '이 목록 승인하고 계속 (1건)' }))
+    expect(bulkApproveMutate).toHaveBeenCalledWith(['run-b'], expect.anything())
   })
 
   it('selects all actionable documents with the header checkbox and skips ones without a run', () => {
@@ -82,7 +94,7 @@ describe('ReviewQueuePage bulk review', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(false)
     renderPage()
 
-    fireEvent.click(screen.getByRole('button', { name: '전체 승인하고 계속' }))
+    fireEvent.click(screen.getByRole('button', { name: /^전체 승인하고 계속/ }))
 
     expect(bulkApproveMutate).not.toHaveBeenCalled()
   })

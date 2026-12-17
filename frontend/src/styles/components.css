@@ -90,6 +90,8 @@
   background-repeat: no-repeat;
   background-position: right 10px center;
 }
+/* 자동 너비 표 안에서 width:100% 선택칸이 0에 가깝게 줄어 값의 첫 글자만 보이는 문제를 막는다. */
+.ds-table .ds-select { width: auto; min-width: 7.5rem; }
 .ds-textarea { height: auto; min-height: 80px; padding: var(--space-2) var(--space-3); line-height: var(--leading-normal); resize: vertical; }
 
 .ds-search {
