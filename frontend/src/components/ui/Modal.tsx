@@ -31,8 +31,10 @@ export function Modal({ isOpen, title, onClose, children, footer, size = 'md', i
     const previous = document.activeElement as HTMLElement | null
     const dialog = dialogRef.current
     // 닫기 단추보다 본문의 첫 입력에 먼저 초점을 둔다. 본문에 없으면 머리(닫기)로.
-    const first = dialog?.querySelector<HTMLElement>(`.ds-modal__body :is(${FOCUSABLE})`)
-      ?? dialog?.querySelector<HTMLElement>(FOCUSABLE)
+    // `:is()` 안에 `:not([attr="v"])`를 중첩하면 jsdom(nwsapi)이 선택자를 해석하지 못해,
+    // 전체를 조회한 뒤 본문 안의 요소만 거른다.
+    const focusables = Array.from(dialog?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])
+    const first = focusables.find((node) => node.closest('.ds-modal__body')) ?? focusables[0]
     ;(first ?? dialog)?.focus()
 
     const handleKeyDown = (event: globalThis.KeyboardEvent) => {
