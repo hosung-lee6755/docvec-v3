@@ -17,6 +17,7 @@ import BlockPalette from '../components/workflow/BlockPalette'
 import WorkflowCanvas from '../components/workflow/WorkflowCanvas'
 import BlockPropertyPanel from '../components/workflow/BlockPropertyPanel'
 import RunWorkflowModal from '../components/workflow/RunWorkflowModal'
+import EdgeConditionEditor from '../components/workflow/EdgeConditionEditor'
 import { getBlockMeta } from '../lib/workflowBlocks'
 import { Alert, Badge, Button, ErrorAlert, IconButton, Page, PageHeader, Select, SidePanel, Toolbar } from '../components/ui'
 import { describeError } from '../lib/apiError'
@@ -140,6 +141,12 @@ export default function WorkflowEditorPage() {
     if (isReadOnly) return
     setEdges((prev) => prev.filter((e) => e.id !== edgeId))
     setSelectedEdgeId((prev) => (prev === edgeId ? null : prev))
+    setIsDirty(true)
+  }
+
+  const handleEdgeConditionChange = (edgeId: string, condition: Record<string, unknown> | null) => {
+    if (isReadOnly) return
+    setEdges((prev) => prev.map((e) => (e.id === edgeId ? { ...e, condition } : e)))
     setIsDirty(true)
   }
 
@@ -421,6 +428,12 @@ export default function WorkflowEditorPage() {
               {' → '}
               {selectedEdgeToBlock ? getBlockMeta(selectedEdgeToBlock.block_type).label : '?'}
             </div>
+            <EdgeConditionEditor
+              key={selectedEdge.id}
+              condition={selectedEdge.condition}
+              isReadOnly={isReadOnly}
+              onChange={(condition) => handleEdgeConditionChange(selectedEdge.id, condition)}
+            />
           </SidePanel>
         ) : (
           <div className="pipeline-editor__pane">
