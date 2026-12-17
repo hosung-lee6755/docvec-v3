@@ -177,6 +177,9 @@ class Settings(BaseSettings):
     mcp_token_default_days: int = 90
     mcp_token_max_days: int = 365
     mcp_tokens_per_user: int = 10
+    # 토큰(서비스 토큰은 토큰마다, 개인 토큰은 사용자마다) 하루 도구 호출 상한. 분당 제한을 계속 채워도 끝없이
+    # 읽어 가는 일을 막는다. 0이면 상한을 두지 않는다.
+    mcp_calls_per_day: int = 20000
 
     @field_validator("environment")
     @classmethod

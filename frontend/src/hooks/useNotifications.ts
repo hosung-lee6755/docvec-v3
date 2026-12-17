@@ -13,6 +13,8 @@ export type NotificationKind =
   | 'inquiry_followup'
   | 'pii_reveal_requested'
   | 'pii_reveal_decided'
+  | 'document_expiring'
+  | 'document_expired'
 
 export interface AppNotification {
   id: string

@@ -21,6 +21,8 @@ KIND_INQUIRY_REPLIED = "inquiry_replied"
 KIND_INQUIRY_FOLLOWUP = "inquiry_followup"
 KIND_PII_REVEAL_REQUESTED = "pii_reveal_requested"
 KIND_PII_REVEAL_DECIDED = "pii_reveal_decided"
+KIND_DOCUMENT_EXPIRING = "document_expiring"
+KIND_DOCUMENT_EXPIRED = "document_expired"
 
 
 class Notification(Base):

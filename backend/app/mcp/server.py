@@ -33,6 +33,7 @@ INSTRUCTIONS = (
 )
 _CALLS_PER_MINUTE = 60
 _ASKS_PER_MINUTE = 10
+_SECONDS_PER_DAY = 24 * 60 * 60
 # 인증 실패는 IP마다 분당 이 횟수까지만 받는다(토큰은 추측할 수 없지만 DB 조회와 감사 기록을 아낀다)
 _AUTH_FAILURES_PER_MINUTE = 30
 _MAX_BODY_BYTES = 256 * 1024
@@ -211,6 +212,19 @@ async def _call_tool(db, user, token, id_, params: dict) -> dict:
         await _audit_call(db, user_id, spec, {"tool": spec.name, "token_id": token_id, "token_kind": token_kind,
                                               "error": "rate_limited"})
         return _result(id_, _tool_payload({"error": "호출이 너무 잦습니다. 잠시 뒤 다시 시도하세요."}, is_error=True))
+
+    # 분당 제한을 통과한 호출만 하루치에 센다. 분당 제한을 계속 채워도 끝없이 읽어 가는 일을 막는다.
+    if settings.mcp_calls_per_day > 0:
+        try:
+            enforce_user_rate_limit(limit_key, "mcp_call_day", limit=settings.mcp_calls_per_day,
+                                    window_seconds=_SECONDS_PER_DAY)
+        except HTTPException:
+            await _audit_call(db, user_id, spec, {"tool": spec.name, "token_id": token_id, "token_kind": token_kind,
+                                                  "error": "daily_limit"})
+            # 문구 앞부분은 분당 제한과 같게 둔다(이 문구로 다시 시도 여부를 정하는 클라이언트가 있다)
+            return _result(id_, _tool_payload(
+                {"error": "호출이 너무 잦습니다. 오늘 쓸 수 있는 호출 횟수를 넘었습니다. 내일 다시 시도하거나 관리자에게 문의하세요."},
+                is_error=True))
 
     ctx = ToolContext(db=db, user=user, token=token)
     error: str | None = None

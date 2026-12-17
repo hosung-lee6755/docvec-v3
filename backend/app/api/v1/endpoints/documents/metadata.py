@@ -232,6 +232,11 @@ async def get_document_images(
         sum(1 for el in doc.elements if el.get("type") == "picture")
         if doc.elements is not None else None
     )
+    # 원문에서 잘라 낸 이미지의 URL을 실제로 내준 경우만 조회 감사에 남긴다(원문 미리보기와 같은 액션, kind로 구분).
+    if images:
+        log_audit(db, str(current_user.id), "document.preview", "document", str(doc.id),
+                  detail={"kind": "images", "count": len(images)})
+        await db.commit()
     return {"document_id": str(doc.id), "images": images, "detected_count": detected_count}
 
 

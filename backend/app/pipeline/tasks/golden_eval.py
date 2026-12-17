@@ -29,12 +29,25 @@ def expire_documents() -> dict:
     Postgres 재확인(access_policy.is_lifecycle_active)이 만료일을 직접 봐서 막는다.
     같은 주기로 오래 멈춘 골든 평가 실행도 실패로 정리한다(워커가 죽었거나 메시지를 잃은 경우)."""
     from app.db.session import get_sync_db
-    from app.services.document_lifecycle import after_transition_sync, expire_due_documents_sync
+    from app.services.document_lifecycle import (
+        after_transition_sync,
+        expire_due_documents_sync,
+        warn_expiring_documents_sync,
+    )
     from app.services.golden_eval import fail_stale_runs_sync
 
     db = get_sync_db()
     try:
         fail_stale_runs_sync(db)
+        # 곧 만료되는 문서를 올린 사람에게 미리 알린다. 알림은 부가 기능이라 실패해도 만료 처리는 계속한다.
+        try:
+            warned = warn_expiring_documents_sync(db)
+            db.commit()
+            if warned:
+                logger.info("expiry warnings sent: %d", len(warned))
+        except Exception:
+            db.rollback()
+            logger.exception("expiry warning sweep failed")
         expired = expire_due_documents_sync(db)
         by_collection: dict = defaultdict(list)
         for doc in expired:

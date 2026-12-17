@@ -22,6 +22,8 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from app.db.models.notification import (
+    KIND_DOCUMENT_EXPIRED,
+    KIND_DOCUMENT_EXPIRING,
     KIND_DOCUMENT_FAILED,
     KIND_REVIEW_WAITING,
     KIND_SYNC_FAILED,
@@ -47,12 +49,14 @@ def _people_stmt(user_ids: set[str]):
     )
 
 
-def _already_notified_stmt(kind: str, resource_id: str):
-    return select(Notification.user_id).where(
+def _already_notified_stmt(kind: str, resource_id: str, once: bool = False):
+    """이미 알린 사람. 기본은 읽지 않은 알림만 본다(읽은 뒤 다시 생기면 새로 알린다).
+    once=True면 읽은 알림도 본다 — 만료 예정처럼 점검이 반복돼도 문서당 한 번만 알릴 때."""
+    stmt = select(Notification.user_id).where(
         Notification.kind == kind,
         Notification.resource_id == resource_id,
-        Notification.read_at.is_(None),
     )
+    return stmt if once else stmt.where(Notification.read_at.is_(None))
 
 
 def _rows(recipients: set[str], skip: set[str], *, kind: str, title: str, body: str | None,
@@ -69,7 +73,7 @@ def _rows(recipients: set[str], skip: set[str], *, kind: str, title: str, body: 
 
 
 def notify(db, *, kind: str, title: str, body: str | None, link: str | None, resource_type: str,
-           resource_id: str, user_ids: list, include_admins: bool) -> int:
+           resource_id: str, user_ids: list, include_admins: bool, once: bool = False) -> int:
     """동기 세션용. 만든 알림 수를 돌려준다. 실패하면 0을 돌려주고 로그만 남긴다."""
     try:
         with db.begin_nested():
@@ -77,7 +81,7 @@ def notify(db, *, kind: str, title: str, body: str | None, link: str | None, res
             recipients = {str(row[0]) for row in db.execute(_people_stmt(named)).all()} if named else set()
             if include_admins or not recipients:
                 recipients |= {str(row[0]) for row in db.execute(_admins_stmt()).all()}
-            skip = {str(row[0]) for row in db.execute(_already_notified_stmt(kind, resource_id)).all()}
+            skip = {str(row[0]) for row in db.execute(_already_notified_stmt(kind, resource_id, once)).all()}
             rows = _rows(recipients, skip, kind=kind, title=title, body=body, link=link,
                          resource_type=resource_type, resource_id=resource_id)
             db.add_all(rows)
@@ -114,7 +118,8 @@ def _document_name(document) -> str:
     return getattr(document, "original_filename", None) or getattr(document, "filename", None) or "이름 없는 문서"
 
 
-def _notify_about_document(db, document, *, kind: str, title: str, body: str | None, include_admins: bool) -> int:
+def _notify_about_document(db, document, *, kind: str, title: str, body: str | None, include_admins: bool,
+                           once: bool = False) -> int:
     # 문서에서 값을 꺼내다 나는 오류도 처리를 막으면 안 된다. notify 밖에서 나는 오류라 여기서 따로 막는다
     try:
         document_id = str(document.id)
@@ -126,6 +131,25 @@ def _notify_about_document(db, document, *, kind: str, title: str, body: str | N
     return notify(
         db, kind=kind, title=full_title, body=body, link=f"/documents/{document_id}",
         resource_type="document", resource_id=document_id, user_ids=user_ids, include_admins=include_admins,
+        once=once,
+    )
+
+
+def notify_document_expiring(db, document, days_left: int) -> int:
+    """만료일이 다가온 문서를 올린 사람에게 알린다. 점검이 반복돼도 문서당 한 번만 알린다."""
+    when = "오늘 만료됩니다" if days_left <= 0 else f"{days_left}일 뒤 만료됩니다"
+    return _notify_about_document(
+        db, document, kind=KIND_DOCUMENT_EXPIRING, title="곧 만료되는 문서가 있습니다",
+        body=f"{when}. 만료되면 보관 처리되어 검색과 답변에서 빠집니다. 계속 쓰려면 만료일을 늘려 주세요.",
+        include_admins=False, once=True,
+    )
+
+
+def notify_document_expired(db, document) -> int:
+    return _notify_about_document(
+        db, document, kind=KIND_DOCUMENT_EXPIRED, title="문서가 만료되어 보관 처리되었습니다",
+        body="검색과 답변에서 빠졌습니다. 다시 쓰려면 문서 화면에서 복원하세요.",
+        include_admins=False, once=True,
     )
 
 

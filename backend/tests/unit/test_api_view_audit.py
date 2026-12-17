@@ -58,6 +58,27 @@ async def test_unsupported_preview_is_not_audited(world):
     assert await _audit(world["db"], "document.preview") == []
 
 
+async def test_document_images_are_audited_when_urls_are_handed_out(world):
+    doc = world["pdf"]
+    doc.images = [{"page_number": 1, "text": "표", "storage_key": "k/1.png"},
+                  {"page_number": 2, "text": "그림", "storage_key": "k/2.png"}]
+    await world["db"].commit()
+
+    with patch("app.services.storage.storage_service.get_presigned_url", return_value="https://x/img.png"):
+        await metadata_api.get_document_images(doc.id, world["db"], world["reader"])
+
+    [row] = await _audit(world["db"], "document.preview")
+    assert (str(row.user_id), row.resource_type, row.resource_id) == (str(world["reader"].id), "document", str(doc.id))
+    # 원문 미리보기와 구분할 수 있게 어떤 조회인지와 내준 이미지 수를 남긴다
+    assert row.detail == {"kind": "images", "count": 2}
+
+
+async def test_document_without_images_is_not_audited(world):
+    await metadata_api.get_document_images(world["pdf"].id, world["db"], world["reader"])
+
+    assert await _audit(world["db"], "document.preview") == []
+
+
 async def test_download_url_is_audited(world):
     with patch("app.services.document_service.get_download_url", return_value="https://x/a.pdf"):
         await metadata_api.get_document_download_url(world["pdf"].id, world["db"], world["reader"])

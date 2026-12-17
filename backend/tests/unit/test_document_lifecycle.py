@@ -365,6 +365,38 @@ def test_expiry_sweep_archives_only_due_current_documents(world):
     assert due.lifecycle_state == "archived" and due.archived_at is not None
 
 
+def _notified(world, kind: str) -> set[str]:
+    from app.db.models.notification import Notification
+
+    rows = world.db.query(Notification).filter(Notification.user_id == world.owner.id, Notification.kind == kind).all()
+    return {row.resource_id for row in rows}
+
+
+def test_expiry_warning_covers_only_documents_expiring_within_the_window_and_is_not_repeated(world):
+    soon = world.doc(expires_at=datetime.now(timezone.utc) + timedelta(days=3))
+    later = world.doc(expires_at=FUTURE)
+    gone = world.doc(expires_at=PAST)
+    world.db.commit()
+
+    warned = lc.warn_expiring_documents_sync(world.db, within_days=7)
+    world.db.commit()
+
+    assert soon in warned and later not in warned and gone not in warned
+    assert str(soon.id) in _notified(world, "document_expiring")
+    assert str(later.id) not in _notified(world, "document_expiring")
+    # 다음 점검에서는 이미 알린 문서를 다시 알리지 않는다
+    assert soon not in lc.warn_expiring_documents_sync(world.db, within_days=7)
+
+
+def test_expiry_sweep_tells_the_uploader_the_document_was_archived(world):
+    due = world.doc(expires_at=PAST)
+    world.db.commit()
+
+    lc.expire_due_documents_sync(world.db)
+
+    assert str(due.id) in _notified(world, "document_expired")
+
+
 def test_postgres_recheck_and_table_summary_paths_use_current_versions_only(world):
     from app.pipeline.tasks import chat
 

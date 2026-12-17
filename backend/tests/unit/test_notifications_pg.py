@@ -7,7 +7,13 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.db.base import Base
-from app.db.models.notification import KIND_DOCUMENT_FAILED, KIND_REVIEW_WAITING, Notification
+from app.db.models.notification import (
+    KIND_DOCUMENT_EXPIRED,
+    KIND_DOCUMENT_EXPIRING,
+    KIND_DOCUMENT_FAILED,
+    KIND_REVIEW_WAITING,
+    Notification,
+)
 from app.db.models.user import User
 from app.services import notifications
 from tests.conftest import TEST_DATABASE_URL
@@ -65,6 +71,32 @@ def test_review_waiting_notifies_only_the_uploader(db):
     db.commit()
 
     assert _kinds_for(db, uploader) == [KIND_REVIEW_WAITING] and _kinds_for(db, admin) == []
+
+
+def test_expiry_warning_is_sent_only_once_even_after_it_was_read(db):
+    from datetime import datetime
+
+    uploader = _user(db, "editor")
+    doc = _doc(uploader)
+
+    assert notifications.notify_document_expiring(db, doc, days_left=3) == 1
+    db.commit()
+    for row in db.query(Notification).filter(Notification.user_id == uploader.id):
+        row.read_at = datetime.utcnow()
+    db.commit()
+
+    # 점검이 반복돼도 이미 알린 문서를 다시 알리지 않는다(읽은 뒤에도)
+    assert notifications.notify_document_expiring(db, doc, days_left=2) == 0
+    assert _kinds_for(db, uploader) == [KIND_DOCUMENT_EXPIRING]
+
+
+def test_expired_document_notifies_only_the_uploader(db):
+    uploader, admin = _user(db, "editor"), _user(db, "admin")
+
+    notifications.notify_document_expired(db, _doc(uploader))
+    db.commit()
+
+    assert _kinds_for(db, uploader) == [KIND_DOCUMENT_EXPIRED] and _kinds_for(db, admin) == []
 
 
 def test_same_document_does_not_pile_up_unread_notifications(db):

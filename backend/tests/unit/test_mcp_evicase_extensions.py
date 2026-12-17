@@ -283,7 +283,8 @@ async def test_batch_call_counts_once_against_the_call_limit_and_has_its_own_bud
             "arguments": {"queries": ["a", "b"], "collection_id": str(world.col.id)}})
 
     assert result["result"]["isError"] is False
-    assert [c.args[1] for c in limiter.call_args_list] == ["mcp_call", spec.extra_bucket[0]]
+    # 배치는 호출 제한을 한 번만 세고, 하루 상한에도 한 번만 센다(질의 개수만큼 세지 않는다)
+    assert [c.args[1] for c in limiter.call_args_list] == ["mcp_call", spec.extra_bucket[0], "mcp_call_day"]
     assert limiter.call_args_list[1].kwargs["limit"] == spec.extra_bucket[1]
 
 

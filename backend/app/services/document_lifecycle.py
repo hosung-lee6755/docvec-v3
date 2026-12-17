@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import delete, exists, func, select, update
 
@@ -272,6 +272,8 @@ def expire_due_documents_sync(db, now: datetime | None = None) -> list[Document]
             Document.expires_at <= moment,
         ).with_for_update(skip_locked=True)
     ).all()
+    from app.services.notifications import notify_document_expired
+
     for doc in due:
         doc.lifecycle_state = LIFECYCLE_ARCHIVED
         doc.archived_at = moment
@@ -280,9 +282,34 @@ def expire_due_documents_sync(db, now: datetime | None = None) -> list[Document]
             detail={"filename": doc.original_filename, "version": doc.version_number,
                     "expires_at": _as_aware(doc.expires_at).isoformat()},
         )
+        # 보관된 사실을 올린 사람이 알 수 있게 한다(알림 오류는 만료 처리를 막지 않는다)
+        notify_document_expired(db, doc)
     if due:
         db.commit()
     return list(due)
+
+
+def warn_expiring_documents_sync(db, within_days: int = 7, now: datetime | None = None) -> list[Document]:
+    """앞으로 within_days일 안에 만료되는 현재 버전을 올린 사람에게 알리고, 새로 알린 문서를 돌려준다.
+    이미 알린 문서는 다시 알리지 않으므로 점검을 자주 돌려도 된다. 커밋은 부르는 쪽이 한다."""
+    from app.services.notifications import notify_document_expiring
+
+    moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(tzinfo=None)
+    window_end = moment + timedelta(days=within_days)
+    soon = db.scalars(
+        select(Document).where(
+            Document.lifecycle_state == LIFECYCLE_CURRENT,
+            Document.expires_at.is_not(None),
+            Document.expires_at > moment,
+            Document.expires_at <= window_end,
+        )
+    ).all()
+    warned = []
+    for doc in soon:
+        days_left = (_as_aware(doc.expires_at).replace(tzinfo=None) - moment).days
+        if notify_document_expiring(db, doc, days_left):
+            warned.append(doc)
+    return warned
 
 
 # ---------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, Bell, ClipboardCheck, EyeOff, MessageSquare, ServerCrash, X } from 'lucide-react'
+import { AlertTriangle, Bell, ClipboardCheck, Clock, EyeOff, MessageSquare, ServerCrash, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import {
   useDeleteNotification,
@@ -24,6 +24,8 @@ const KIND_VIEW: Record<NotificationKind, { icon: LucideIcon; tone: 'danger' | '
   inquiry_followup: { icon: MessageSquare, tone: 'warning' },
   pii_reveal_requested: { icon: EyeOff, tone: 'warning' },
   pii_reveal_decided: { icon: EyeOff, tone: 'warning' },
+  document_expiring: { icon: Clock, tone: 'warning' },
+  document_expired: { icon: Clock, tone: 'warning' },
 }
 
 export function NotificationBell() {

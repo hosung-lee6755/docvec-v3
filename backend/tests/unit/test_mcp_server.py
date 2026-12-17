@@ -3,6 +3,7 @@
 권한별 결과(누출)는 누출 매트릭스(test_access_leak_matrix.py)의 MCP 항목이 맡는다.
 여기서는 토큰 수명주기, 프로토콜 동작, 감사 기록, 답변 도구의 채널 기록을 본다.
 """
+import json
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -265,6 +266,42 @@ async def test_rate_limited_calls_are_reported_and_audited(world, client, monkey
     row = await world.db.scalar(select(AuditLog).where(AuditLog.action == "mcp.tool_call",
                                                        AuditLog.user_id == world.alice.id))
     assert row.detail["error"] == "rate_limited"
+
+
+async def test_daily_call_cap_stops_a_runaway_client_and_keeps_the_known_message(world, client, monkeypatch):
+    raw = (await _issue(world))["token"]
+    seen: list[tuple] = []
+
+    def limiter(key, bucket, limit, window_seconds, fail_closed=False):
+        seen.append((bucket, limit, window_seconds))
+        if bucket == "mcp_call_day":
+            raise HTTPException(status_code=429)
+
+    monkeypatch.setattr(mcp_server, "enforce_user_rate_limit", limiter)
+    resp = (await _post(client, raw, _rpc("tools/call", {"name": "list_collections"}))).json()
+
+    assert resp["result"]["isError"] is True
+    message = json.loads(resp["result"]["content"][0]["text"])["error"]
+    # 분당 제한과 같은 문구로 시작해, 이 문구로 다시 시도 여부를 정하는 쪽(EviCase)이 그대로 동작한다
+    assert message.startswith("호출이 너무 잦습니다")
+    assert "오늘" in message
+    assert ("mcp_call_day", settings.mcp_calls_per_day, 86400) in seen
+    row = await world.db.scalar(select(AuditLog).where(AuditLog.action == "mcp.tool_call",
+                                                       AuditLog.user_id == world.alice.id))
+    assert row.detail["error"] == "daily_limit"
+
+
+async def test_daily_call_cap_can_be_turned_off_with_zero(world, client, monkeypatch):
+    raw = (await _issue(world))["token"]
+    buckets: list[str] = []
+    monkeypatch.setattr(settings, "mcp_calls_per_day", 0)
+    monkeypatch.setattr(mcp_server, "enforce_user_rate_limit",
+                        lambda key, bucket, limit, window_seconds, fail_closed=False: buckets.append(bucket))
+
+    resp = (await _post(client, raw, _rpc("tools/call", {"name": "list_collections"}))).json()
+
+    assert resp["result"]["isError"] is False
+    assert "mcp_call_day" not in buckets
 
 
 # -- 답변 도구 -----------------------------------------------------------------
