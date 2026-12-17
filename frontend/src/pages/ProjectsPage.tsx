@@ -168,7 +168,7 @@ function ProjectSidebar({
         })}
         {!isError && data && !data.items.length && (
           <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-muted)', padding: 'var(--space-3)' }}>
-            아직 프로젝트가 없습니다.
+            아직 프로젝트가 없습니다. 다른 사람이 프로젝트의 컬렉션만 공유했다면 왼쪽 메뉴의 컬렉션에서 볼 수 있습니다.
           </p>
         )}
       </div>

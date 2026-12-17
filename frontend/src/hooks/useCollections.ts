@@ -59,6 +59,7 @@ export interface CollectionMember {
   user_id: string
   email: string
   username: string
+  department?: string | null
   role: 'owner' | 'editor' | 'viewer'
   created_at: string | null
 }

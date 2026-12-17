@@ -4,9 +4,9 @@ const BOM = '﻿'
 
 /** 엑셀에서 한글이 깨지지 않게 BOM을 붙인 일괄 등록 양식 */
 export const ACCOUNT_CSV_TEMPLATE =
-  `${BOM}이메일,이름,역할,열람등급,그룹\n`
-  + 'kim@example.com,김직원,viewer,Internal,영업팀;기획팀\n'
-  + 'lee@example.com,이직원,editor,,\n'
+  `${BOM}이메일,이름,소속,역할,열람등급,그룹\n`
+  + 'kim@example.com,김직원,영업팀,viewer,Internal,영업팀;기획팀\n'
+  + 'lee@example.com,이직원,,editor,,\n'
 
 function csvCell(value: string): string {
   return /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value

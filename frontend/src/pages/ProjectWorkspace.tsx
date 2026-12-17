@@ -1,27 +1,21 @@
 import { useEffect, useState } from 'react'
 import { NavLink, Outlet, useParams } from 'react-router-dom'
-import { Settings, Pencil, Check, UserPlus, UserMinus, Loader2, Bot, RotateCcw, Info, Users as UsersIcon, KeyRound, Trash2 } from 'lucide-react'
+import { Settings, Pencil, Check, Bot, RotateCcw, Info, KeyRound, Trash2 } from 'lucide-react'
 import {
   useProject,
   useUpdateProject,
   useSetProjectSystemPrompt,
-  useProjectMembers,
-  useInviteProjectMember,
-  useRemoveProjectMember,
   useProjectApiKeys,
   useSetProjectApiKey,
   useDeleteProjectApiKey,
 } from '../hooks/useProjects'
 import { useChatModels } from '../hooks/useChat'
-import { Alert, Badge, Button, ErrorAlert, Field, IconButton, Input, Modal, Page, PageBody, PageHeader, Select, Spinner, Tabs, Textarea } from '../components/ui'
-import { describeError } from '../lib/apiError'
+import { Badge, Button, ErrorAlert, Field, IconButton, Input, Modal, Page, PageBody, PageHeader, Spinner, Tabs, Textarea } from '../components/ui'
 
 const API_KEY_PROVIDER_LABELS: Record<string, string> = {
   openai: 'OpenAI',
   anthropic: 'Anthropic',
 }
-
-const ROLE_LABELS: Record<string, string> = { owner: '소유자', editor: '편집자', viewer: '조회자' }
 
 const TABS = [
   { to: 'collections', label: '컬렉션' },
@@ -29,13 +23,13 @@ const TABS = [
   { to: 'search', label: '검색' },
   { to: 'chat', label: '채팅' },
   { to: 'workflows', label: '워크플로우' },
+  { to: 'members', label: '멤버' },
 ]
 
-type SettingsTab = 'info' | 'members' | 'ai'
+type SettingsTab = 'info' | 'ai'
 
 const SETTINGS_TAB_ITEMS: ReadonlyArray<{ value: SettingsTab; label: React.ReactNode }> = [
   { value: 'info', label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1)' }}><Info size={14} aria-hidden="true" />기본정보</span> },
-  { value: 'members', label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1)' }}><UsersIcon size={14} aria-hidden="true" />멤버</span> },
   { value: 'ai', label: <span style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--space-1)' }}><Bot size={14} aria-hidden="true" />AI 관리</span> },
 ]
 
@@ -125,9 +119,6 @@ function ProjectSettingsModal({ projectId, onClose }: { projectId: string; onClo
         <div role="tabpanel" id="project-settings-panel-info" aria-labelledby="project-settings-tab-info" hidden={tab !== 'info'}>
           {tab === 'info' && <ProjectInfoTab projectId={projectId} />}
         </div>
-        <div role="tabpanel" id="project-settings-panel-members" aria-labelledby="project-settings-tab-members" hidden={tab !== 'members'}>
-          {tab === 'members' && <ProjectMembersTab projectId={projectId} />}
-        </div>
         <div role="tabpanel" id="project-settings-panel-ai" aria-labelledby="project-settings-tab-ai" hidden={tab !== 'ai'}>
           {tab === 'ai' && <ProjectAiTab projectId={projectId} />}
         </div>
@@ -199,120 +190,6 @@ function ProjectInfoTab({ projectId }: { projectId: string }) {
       </div>
       {updateProject.isError && <ErrorAlert error={updateProject.error} message="프로젝트 정보를 저장하지 못했습니다." />}
     </form>
-  )
-}
-
-function ProjectMembersTab({ projectId }: { projectId: string }) {
-  const { data: project } = useProject(projectId)
-  const { data: memberData, isError: isMembersError, error: membersError, refetch: refetchMembers } = useProjectMembers(projectId)
-  const inviteMember = useInviteProjectMember()
-  const removeMember = useRemoveProjectMember()
-
-  const [inviteEmail, setInviteEmail] = useState('')
-  const [inviteRole, setInviteRole] = useState<'viewer' | 'editor'>('viewer')
-  const [inviteError, setInviteError] = useState<string | null>(null)
-  const [confirmRemoveUserId, setConfirmRemoveUserId] = useState<string | null>(null)
-
-  if (!project) return null
-
-  const handleInvite = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!inviteEmail.trim()) return
-    setInviteError(null)
-    try {
-      await inviteMember.mutateAsync({ projectId, email: inviteEmail.trim(), role: inviteRole })
-      setInviteEmail('')
-      setInviteRole('viewer')
-    } catch (err) {
-      setInviteError(describeError(err, '초대하지 못했습니다.'))
-    }
-  }
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-      {project.is_owner && (
-        <form onSubmit={handleInvite} style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-2)' }}>
-          <Input
-            type="email"
-            aria-label="초대할 이메일"
-            value={inviteEmail}
-            onChange={(e) => setInviteEmail(e.target.value)}
-            placeholder="user@example.com"
-            style={{ flex: '1 1 auto' }}
-            required
-          />
-          <Select
-            aria-label="초대할 권한"
-            style={{ flex: '0 0 128px', width: 128 }}
-            value={inviteRole}
-            onChange={(e) => setInviteRole(e.target.value as 'viewer' | 'editor')}
-          >
-            <option value="viewer">조회자</option>
-            <option value="editor">편집자</option>
-          </Select>
-          <Button
-            type="submit"
-            variant="primary"
-            size="sm"
-            disabled={inviteMember.isPending || !inviteEmail.trim()}
-            icon={inviteMember.isPending
-              ? <Loader2 size={14} aria-hidden="true" style={{ animation: 'spin 1s linear infinite' }} />
-              : <UserPlus size={14} aria-hidden="true" />}
-          >
-            초대
-          </Button>
-        </form>
-      )}
-      {inviteError && <Alert tone="danger">{inviteError}</Alert>}
-      {removeMember.isError && <ErrorAlert error={removeMember.error} message="멤버를 제거하지 못했습니다." />}
-      {isMembersError && <ErrorAlert error={membersError} message="멤버 목록을 불러오지 못했습니다." onRetry={() => refetchMembers()} />}
-      <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.6 }}>
-        프로젝트 멤버는 이 프로젝트에 속한 모든 컬렉션·문서·채팅에 자동으로 접근합니다.
-        특정 컬렉션에서 일부 멤버를 제외하려면 해당 컬렉션의 공유 설정에서 접근 범위를 제한하세요.
-      </p>
-      <div className="ds-table-wrap">
-        <table className="ds-table ds-table--compact" aria-label="프로젝트 멤버">
-          <thead>
-            <tr>
-              <th scope="col">사용자</th>
-              <th scope="col">권한</th>
-              <th scope="col"><span className="sr-only">작업</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            {memberData?.items.map((m) => (
-              <tr key={m.user_id}>
-                <td>
-                  {m.username || m.email}
-                  <span className="ds-cell-sub">{m.email}</span>
-                </td>
-                <td><Badge tone="info">{ROLE_LABELS[m.role] ?? m.role}</Badge></td>
-                <td>
-                  {m.role !== 'owner' && project.is_owner && (
-                    confirmRemoveUserId === m.user_id ? (
-                      <span style={{ display: 'inline-flex', gap: 'var(--space-2)', alignItems: 'center', whiteSpace: 'nowrap' }}>
-                        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-danger)' }}>제거할까요?</span>
-                        <Button size="sm" variant="danger" onClick={() => {
-                          removeMember.mutate({ projectId, userId: m.user_id })
-                          setConfirmRemoveUserId(null)
-                        }}>
-                          확인
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => setConfirmRemoveUserId(null)}>취소</Button>
-                      </span>
-                    ) : (
-                      <IconButton label="멤버 제거" tone="danger" onClick={() => setConfirmRemoveUserId(m.user_id)}>
-                        <UserMinus size={16} aria-hidden="true" />
-                      </IconButton>
-                    )
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
   )
 }
 

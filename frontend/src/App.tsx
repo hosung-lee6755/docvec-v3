@@ -8,6 +8,7 @@ import DashboardPage from './pages/DashboardPage'
 import DocumentsPage from './pages/DocumentsPage'
 import ProjectsPage from './pages/ProjectsPage'
 import ProjectWorkspace from './pages/ProjectWorkspace'
+import ProjectMembersPage from './pages/ProjectMembersPage'
 import CollectionsPage from './pages/CollectionsPage'
 import SearchPage from './pages/SearchPage'
 import DocumentDetailPage from './pages/DocumentDetailPage'
@@ -74,6 +75,7 @@ export default function App() {
             <Route path="workflows" element={<WorkflowsPage />} />
             <Route path="workflows/:id/edit" element={<WorkflowEditorPage />} />
             <Route path="workflows/:id/runs" element={<WorkflowRunsPage />} />
+            <Route path="members" element={<ProjectMembersPage />} />
           </Route>
         </Route>
         <Route path="collections" element={<CollectionsPage />} />

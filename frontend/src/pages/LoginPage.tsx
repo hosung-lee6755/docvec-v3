@@ -5,7 +5,7 @@ import axios from 'axios'
 import { useAuthStore } from '../store/authStore'
 import { useAuthOptions } from '../hooks/useAccounts'
 import type { AuthOptions } from '../hooks/useAccounts'
-import { Alert, Button, Field, Input } from '../components/ui'
+import { Alert, Button, Field, Input, PasswordInput } from '../components/ui'
 import { describeError } from '../lib/apiError'
 import '../styles/screens/user.css'
 
@@ -122,9 +122,9 @@ export default function LoginPage() {
           </Field>
           <Field label="비밀번호">
             {(id) => (
-              <Input
+              <PasswordInput
                 id={id}
-                type="password" value={password} onChange={(e) => setPassword(e.target.value)} required
+                autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required
               />
             )}
           </Field>

@@ -7,7 +7,7 @@ import { useChatModels } from '../hooks/useChat'
 import { useAuthStore } from '../store/authStore'
 import AccessTokenSection from '../components/settings/AccessTokenSection'
 import { ROLE_LABELS } from '../lib/roleLabels'
-import { Alert, Badge, Button, Card, DescriptionList, ErrorAlert, Field, Input, Page, PageBody, PageHeader, Textarea } from '../components/ui'
+import { Alert, Badge, Button, Card, DescriptionList, ErrorAlert, Field, Input, Page, PageBody, PasswordInput, PageHeader, Textarea } from '../components/ui'
 import '../styles/screens/user.css'
 
 const PROVIDER_LABELS: Record<string, string> = {
@@ -122,24 +122,21 @@ function PasswordSection() {
   return (
     <SectionCard title="비밀번호 변경" icon={<Lock size={16} />}>
       <form onSubmit={handleSubmit} className="user-settings__stack user-settings__stack--narrow">
-        <Input
-          type="password"
+        <PasswordInput
           controlSize="sm"
           value={currentPassword}
           onChange={(e) => setCurrentPassword(e.target.value)}
           placeholder="현재 비밀번호"
           aria-label="현재 비밀번호"
         />
-        <Input
-          type="password"
+        <PasswordInput
           controlSize="sm"
           value={newPassword}
           onChange={(e) => setNewPassword(e.target.value)}
           placeholder="새 비밀번호 (8자 이상)"
           aria-label="새 비밀번호"
         />
-        <Input
-          type="password"
+        <PasswordInput
           controlSize="sm"
           value={confirmPassword}
           onChange={(e) => setConfirmPassword(e.target.value)}

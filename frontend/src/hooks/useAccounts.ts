@@ -21,6 +21,7 @@ export interface AccountCreatePayload {
   username: string
   role: AccountRole
   clearance_level?: SecurityLevel
+  department?: string
 }
 
 export interface IssuedAccount {

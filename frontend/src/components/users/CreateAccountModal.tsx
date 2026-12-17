@@ -17,6 +17,7 @@ const DEFAULT_CLEARANCE = ''
 export default function CreateAccountModal({ isOpen, onClose }: CreateAccountModalProps) {
   const [email, setEmail] = useState('')
   const [username, setUsername] = useState('')
+  const [department, setDepartment] = useState('')
   const [role, setRole] = useState<AccountRole>('viewer')
   const [clearance, setClearance] = useState<SecurityLevel | typeof DEFAULT_CLEARANCE>(DEFAULT_CLEARANCE)
   const [issued, setIssued] = useState<IssuedAccount | null>(null)
@@ -25,6 +26,7 @@ export default function CreateAccountModal({ isOpen, onClose }: CreateAccountMod
   const handleClose = () => {
     setEmail('')
     setUsername('')
+    setDepartment('')
     setRole('viewer')
     setClearance(DEFAULT_CLEARANCE)
     setIssued(null)
@@ -37,6 +39,7 @@ export default function CreateAccountModal({ isOpen, onClose }: CreateAccountMod
       const result = await createAccount.mutateAsync({
         email: email.trim(),
         username: username.trim(),
+        department: department.trim(),
         role,
         clearance_level: clearance || undefined,
       })
@@ -88,6 +91,12 @@ export default function CreateAccountModal({ isOpen, onClose }: CreateAccountMod
           <Field label="이름">
             {(id) => (
               <Input id={id} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="예: 김직원" />
+            )}
+          </Field>
+          <Field label="소속" hint="초대할 사람을 찾을 때 이름 옆에 보입니다.">
+            {(id) => (
+              <Input id={id} value={department} maxLength={255} onChange={(e) => setDepartment(e.target.value)}
+                placeholder="예: 영업팀" />
             )}
           </Field>
           <Field label="역할">

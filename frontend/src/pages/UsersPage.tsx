@@ -6,6 +6,7 @@ import { useAuthOptions, useLinkDirectory, useSyncDirectory } from '../hooks/use
 import CreateAccountModal from '../components/users/CreateAccountModal'
 import ImportAccountsModal from '../components/users/ImportAccountsModal'
 import ResetPasswordModal from '../components/users/ResetPasswordModal'
+import { DepartmentCell } from '../components/users/DepartmentCell'
 import { useAuthStore } from '../store/authStore'
 import { SECURITY_LEVELS, SECURITY_LEVEL_LABELS } from '../hooks/useAccess'
 import type { SecurityLevel } from '../hooks/useDocumentMetadata'
@@ -126,6 +127,7 @@ export default function UsersPage() {
                 <tr>
                   <th scope="col">이메일</th>
                   <th scope="col">이름</th>
+                  <th scope="col" title="초대할 사람을 찾을 때 이름 옆에 보입니다">소속</th>
                   <th scope="col">역할</th>
                   <th scope="col" title="볼 수 있는 문서 보안등급의 상한">열람등급</th>
                   <th scope="col">활성</th>
@@ -158,6 +160,10 @@ export default function UsersPage() {
                         </span>
                       </td>
                       <td className="ds-cell-muted">{u.username}</td>
+                      <td>
+                        <DepartmentCell user={u} isLocked={isSystem || isDirectory} isSaving={updateUser.isPending}
+                          onSave={(department) => updateUser.mutate({ id: u.id, payload: { department } })} />
+                      </td>
                       <td>
                         <Select
                           controlSize="sm"

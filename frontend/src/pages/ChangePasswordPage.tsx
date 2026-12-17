@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import { useChangePassword } from '../hooks/useProfile'
 import { useAuthStore } from '../store/authStore'
-import { Alert, Button, ErrorAlert, Field, Input } from '../components/ui'
+import { Alert, Button, ErrorAlert, Field, PasswordInput } from '../components/ui'
 import '../styles/screens/user.css'
 
 const MIN_PASSWORD_LENGTH = 8
@@ -57,19 +57,19 @@ export default function ChangePasswordPage() {
           </Alert>
           <Field label="임시 비밀번호">
             {(id) => (
-              <Input id={id} type="password" autoComplete="current-password" required
+              <PasswordInput id={id} autoComplete="current-password" required
                 value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} />
             )}
           </Field>
           <Field label="새 비밀번호" hint={`${MIN_PASSWORD_LENGTH}자 이상`} error={newPasswordError}>
             {(id) => (
-              <Input id={id} type="password" autoComplete="new-password" required
+              <PasswordInput id={id} autoComplete="new-password" required
                 value={newPassword} onChange={(e) => setNewPassword(e.target.value)} />
             )}
           </Field>
           <Field label="새 비밀번호 확인" error={mismatch ? '새 비밀번호와 같지 않습니다.' : undefined}>
             {(id) => (
-              <Input id={id} type="password" autoComplete="new-password" required
+              <PasswordInput id={id} autoComplete="new-password" required
                 value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} />
             )}
           </Field>

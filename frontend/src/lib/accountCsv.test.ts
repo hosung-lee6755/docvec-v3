@@ -3,7 +3,7 @@ import { ACCOUNT_CSV_TEMPLATE, issuedAccountsCsv } from './accountCsv'
 
 describe('accountCsv', () => {
   it('template starts with the headers the server accepts', () => {
-    expect(ACCOUNT_CSV_TEMPLATE.split('\n')[0]).toBe('﻿이메일,이름,역할,열람등급,그룹')
+    expect(ACCOUNT_CSV_TEMPLATE.split('\n')[0]).toBe('﻿이메일,이름,소속,역할,열람등급,그룹')
   })
 
   it('result csv quotes cells that hold commas or quotes', () => {

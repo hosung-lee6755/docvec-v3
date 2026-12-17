@@ -106,6 +106,46 @@
 .ds-search:focus-within { border-color: var(--color-primary); box-shadow: var(--focus-ring); }
 .ds-search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font: inherit; font-size: var(--text-sm); color: var(--color-text); }
 
+/* ---------- 비밀번호 칸(보기 단추) ---------- */
+.ds-password { position: relative; display: block; width: 100%; }
+.ds-password__input { width: 100%; padding-right: 40px; }
+/* 브라우저가 따로 붙이는 보기 단추와 겹치지 않게 한다 */
+.ds-password__input::-ms-reveal, .ds-password__input::-ms-clear { display: none; }
+.ds-password__toggle {
+  position: absolute; top: 50%; right: 4px; transform: translateY(-50%);
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-sm);
+  background: transparent; color: var(--color-text-muted); cursor: pointer;
+}
+.ds-password__toggle:hover { color: var(--color-text); background: var(--color-surface-subtle); }
+.ds-password__toggle:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.ds-password__toggle[aria-pressed='true'] { color: var(--color-primary); }
+.ds-password__toggle:disabled { cursor: not-allowed; opacity: .5; }
+
+/* ---------- 사람 찾기(초대) ---------- */
+.ds-person-picker { position: relative; flex: 1 1 260px; min-width: 0; }
+.ds-person-picker__list {
+  position: absolute; z-index: 30; top: calc(100% + 4px); left: 0; right: 0;
+  margin: 0; padding: 4px; list-style: none; max-height: 300px; overflow-y: auto;
+  background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md, 0 8px 24px rgba(15, 23, 42, .12));
+}
+.ds-person-picker__option {
+  display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: var(--radius-sm);
+  cursor: pointer; font-size: var(--text-sm); line-height: 1.4;
+}
+.ds-person-picker__option[aria-selected='true'] { background: var(--color-surface-subtle); }
+.ds-person-picker__option[aria-disabled='true'] { cursor: not-allowed; opacity: .55; }
+.ds-person-picker__name { font-weight: 600; color: var(--color-text); }
+.ds-person-picker__meta { font-size: var(--text-xs); color: var(--color-text-muted); overflow-wrap: anywhere; }
+.ds-person-picker__note { padding: 8px 10px; font-size: var(--text-xs); color: var(--color-text-muted); }
+.ds-person-picker__chosen {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
+  min-height: var(--control-h-md); padding: 4px 4px 4px 10px;
+  border: 1px solid var(--color-primary); border-radius: var(--radius-md); background: var(--color-surface);
+}
+.ds-person-picker__chosen-text { display: flex; flex-direction: column; min-width: 0; font-size: var(--text-sm); line-height: 1.35; }
+
 /* ---------- 배지 ---------- */
 .ds-badge {
   display: inline-flex;
