@@ -31,7 +31,7 @@ _RUN_LIST_LIMIT = 20
 # 컬렉션당 골든 쿼리 상한. 평가 한 번이 질의 수만큼 검색을 돌리므로 묶어 둔다
 MAX_GOLDEN_QUERIES_PER_COLLECTION = 100
 _ANSWER_FIELDS = {"expected_facts": None, "facts_found": None, "fact_recall": None, "answer_status": None,
-                  "answer": None, "citation_count": None}
+                  "answer": None, "citation_count": None, "faithfulness": None, "unsupported_numbers": None}
 _MASKED_SCORES = {"precision": None, "recall": None, "hit": None, "reciprocal_rank": None,
                   "first_hit_rank": None, "masked": True, **_ANSWER_FIELDS}
 

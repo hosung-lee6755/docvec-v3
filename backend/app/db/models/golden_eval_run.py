@@ -48,4 +48,7 @@ class GoldenEvalRun(Base):
     mean_fact_recall: Mapped[float | None] = mapped_column(Float, nullable=True)
     # 답 없음 질의(기대 문서 없음) 가운데 답을 거절한 비율. 답변까지 평가한 실행에만 있다(2026-12-02)
     mean_abstain_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # 답에 나온 수치가 인용한 근거 본문에도 있는 비율의 평균(services/golden_eval.score_faithfulness).
+    # 답변까지 평가한 실행에서, 수치가 있는 답에만 있다(2026-12-17)
+    mean_faithfulness: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=datetime.utcnow)

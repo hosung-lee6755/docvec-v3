@@ -101,6 +101,36 @@ def score_facts(expected_facts: list[str], answer: str | None) -> dict:
     }
 
 
+_NUMBER_RE = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?")
+_LIST_NUMBER_RE = re.compile(r"(?m)^\s*\d+[.)]\s")
+_CITATION_STRIP_RE = re.compile(r"\[\d+\]")
+
+
+def _numbers_in(text: str) -> list[str]:
+    return [n.replace(",", "") for n in _NUMBER_RE.findall(text)]
+
+
+def score_faithfulness(answer: str | None, source_texts: list[str]) -> dict:
+    """답에 나온 수치가 인용한 근거 본문에도 있는지 센다(근거에 없는 수치 검사).
+    규칙으로만 세므로 같은 입력에는 항상 같은 값이 나온다. 수치만 보므로 말을 바꿔 틀리게 쓴 문장은
+    못 잡는다. 판정할 수 없으면(답이나 근거가 없거나 답에 수치가 없음) faithfulness는 None이다.
+    인용 표시 [1]과 줄머리 번호(1.)는 수치로 세지 않는다."""
+    if not answer or not source_texts:
+        return {"faithfulness": None, "unsupported_numbers": []}
+    cleaned = _LIST_NUMBER_RE.sub("", _CITATION_STRIP_RE.sub("", answer))
+    numbers = _ordered_unique(_numbers_in(cleaned))
+    if not numbers:
+        return {"faithfulness": None, "unsupported_numbers": []}
+    source_numbers = {n for text in source_texts for n in _numbers_in(text)}
+    unsupported = [n for n in numbers if n not in source_numbers]
+    return {"faithfulness": 1 - len(unsupported) / len(numbers), "unsupported_numbers": unsupported}
+
+
+def mean_faithfulness(results: list[dict]) -> float | None:
+    values = [r["faithfulness"] for r in results if r.get("faithfulness") is not None]
+    return sum(values) / len(values) if values else None
+
+
 # 답에 [1] 같은 인용 표시가 하나도 없으면 근거를 대지 않은 답, 곧 거절로 본다. 채팅 프롬프트는 근거가 있는
 # 문장마다 인용 번호를 달게 하고, 근거가 약해 거절한 답(chat._NO_EVIDENCE_ANSWER)에는 인용이 없다
 _CITATION_MARK_RE = re.compile(r"\[\d+\]")
@@ -229,6 +259,7 @@ def _answer_result(db, run: GoldenEvalRun, gq: GoldenQuery) -> dict:
     answer = (message.answer or "") if done else ""
     return {
         **score_facts(list(gq.expected_facts or []), answer),
+        **(score_faithfulness(answer, [c.get("text") or "" for c in message.citations or []]) if done else {}),
         **(score_abstention(answer if done else None) if not gq.expected_document_ids else {}),
         "answer_status": "DONE" if done else "FAILED",
         "answer": answer[:_ANSWER_MAX_LEN] or None,
@@ -299,6 +330,7 @@ def _finish(db, run: GoldenEvalRun, results: list[dict], means: dict, search_set
     run.mean_hit_rate = means["mean_hit_rate"]
     run.mean_mrr = means["mean_mrr"]
     run.mean_fact_recall = mean_fact_recall(results)
+    run.mean_faithfulness = mean_faithfulness(results)
     run.mean_abstain_rate = mean_abstain_rate(results)
     run.search_settings = search_settings
     baseline = db.scalar(

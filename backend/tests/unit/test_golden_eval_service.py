@@ -276,14 +276,54 @@ def test_mean_fact_recall_skips_queries_without_facts():
     assert ge.mean_fact_recall([{}]) is None
 
 
-def _fake_generate_answer(session_factory, answer, status="DONE"):
+# ------------------------------------------------------------ 충실도(근거에 없는 수치 검사)
+
+def test_score_faithfulness_counts_answer_numbers_found_in_the_sources():
+    out = ge.score_faithfulness("한도는 5억 원이고 차액은 2,165원입니다 [1].", ["지원 한도 5억 원, 차액 2165원"])
+
+    assert out == {"faithfulness": 1.0, "unsupported_numbers": []}
+
+
+def test_score_faithfulness_flags_numbers_the_sources_do_not_contain():
+    out = ge.score_faithfulness("한도는 7억 원이고 비율은 50%입니다 [1].", ["지원 한도 5억 원, 비율 50%"])
+
+    assert out["faithfulness"] == pytest.approx(0.5)
+    assert out["unsupported_numbers"] == ["7"]
+
+
+def test_score_faithfulness_matches_whole_numbers_not_digits_inside_other_numbers():
+    # 근거에 25가 있다고 답의 5가 뒷받침되는 것은 아니다
+    out = ge.score_faithfulness("5명입니다.", ["담당자는 25명이다"])
+
+    assert out == {"faithfulness": 0.0, "unsupported_numbers": ["5"]}
+
+
+def test_score_faithfulness_ignores_citation_marks_and_list_numbering():
+    answer = "1. 첫째 항목입니다 [1]\n2. 둘째 항목입니다 [2]"
+
+    assert ge.score_faithfulness(answer, ["첫째와 둘째 항목"]) == {"faithfulness": None, "unsupported_numbers": []}
+
+
+def test_score_faithfulness_cannot_judge_without_numbers_or_sources():
+    assert ge.score_faithfulness("근거가 부족해 답하지 못합니다.", ["본문"])["faithfulness"] is None
+    assert ge.score_faithfulness("한도는 5억입니다.", [])["faithfulness"] is None
+    assert ge.score_faithfulness(None, ["본문"])["faithfulness"] is None
+
+
+def test_mean_faithfulness_skips_queries_that_could_not_be_judged():
+    assert ge.mean_faithfulness([{"faithfulness": 1.0}, {"faithfulness": None}, {"faithfulness": 0.5}, {}]) == 0.75
+    assert ge.mean_faithfulness([{}]) is None
+
+
+def _fake_generate_answer(session_factory, answer, status="DONE", citations=None):
     """generate_answer.apply 대신 메시지에 답을 써 넣는다(워커가 다른 세션으로 쓰는 것과 같게)."""
     from app.db.models.chat_message import ChatMessage
 
     def apply(args):
         other = session_factory()
         message = other.get(ChatMessage, args[0])
-        message.status, message.answer, message.citations = status, answer, [{"n": 1}]
+        message.status, message.answer = status, answer
+        message.citations = citations if citations is not None else [{"n": 1}]
         other.commit()
         other.close()
 
@@ -309,6 +349,24 @@ def test_run_with_answers_scores_expected_facts_through_an_eval_conversation(wor
     assert run.mean_fact_recall == 0.5
     conversation = world.db.scalar(select(ChatConversation).where(ChatConversation.user_id == world.owner.id))
     assert conversation.channel == "eval" and str(conversation.collection_id) == str(world.coll.id)
+
+
+def test_run_with_answers_records_faithfulness_against_the_cited_texts(world, session_factory):
+    world.gq.expected_facts = ["5억"]
+    world.db.commit()
+    run = ge.new_run(str(world.coll.id), str(world.owner.id), 5, "manual", with_answers=True)
+    world.db.add(run)
+    world.db.commit()
+    citations = [{"index": 1, "text": "지원 한도는 5억 원이다"}]
+
+    with patch("app.pipeline.tasks.chat.generate_answer",
+               _fake_generate_answer(session_factory, "한도는 5억 원이고 기간은 9년입니다 [1].", citations=citations)):
+        _evaluate(world, run, [{"document_id": str(world.v2.id)}])
+
+    world.db.refresh(run)
+    row = run.results[0]
+    assert row["faithfulness"] == pytest.approx(0.5) and row["unsupported_numbers"] == ["9"]
+    assert run.mean_faithfulness == pytest.approx(0.5)
 
 
 def test_failed_answer_scores_zero_and_the_run_still_finishes(world, session_factory):

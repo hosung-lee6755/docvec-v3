@@ -52,6 +52,9 @@ export interface GoldenEvalQueryResult {
   expected_facts?: string[] | null
   facts_found?: string[] | null
   fact_recall?: number | null
+  // 답에 나온 수치 가운데 인용한 근거 본문에도 있는 비율. 수치가 없는 답은 null
+  faithfulness?: number | null
+  unsupported_numbers?: string[] | null
   answer_status?: 'DONE' | 'FAILED' | null
   // 답 없음 질의(기대 문서 없음). 검색 점수가 없고, 답변까지 평가하면 거절했는지(abstained)가 온다
   unanswerable?: boolean
@@ -74,6 +77,8 @@ export interface GoldenEvalRun {
   mean_mrr: number | null
   with_answers?: boolean
   mean_fact_recall?: number | null
+  // 답의 수치가 근거 본문에 있는 비율의 평균(수치가 있는 답만)
+  mean_faithfulness?: number | null
   // 답 없음 질의 가운데 답을 거절한 비율(답변까지 평가한 실행만)
   mean_abstain_rate?: number | null
   is_baseline: boolean

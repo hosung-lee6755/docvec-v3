@@ -74,6 +74,9 @@ function AnswerFacts({ result }: { result: GoldenEvalQueryResult }) {
         {found.size} / {result.expected_facts.length} ({formatPercent(result.fact_recall)})
       </span>
       {missed.length > 0 && <span className="ds-cell-sub">놓친 사실: {missed.join(', ')}</span>}
+      {result.unsupported_numbers && result.unsupported_numbers.length > 0 && (
+        <span className="ds-cell-sub">근거에 없는 수치: {result.unsupported_numbers.join(', ')}</span>
+      )}
       {result.answer && (
         <details>
           <summary style={{ cursor: 'pointer', fontSize: 'var(--text-xs)' }}>답 보기</summary>
@@ -101,6 +104,7 @@ export default function GoldenRunDetail({ run, filenameFor }: GoldenRunDetailPro
         <Stat label="적중률(Hit rate)" value={formatPercent(run.mean_hit_rate)} />
         <Stat label="MRR" value={formatPercent(run.mean_mrr)} />
         {run.with_answers && <Stat label="사실 적중률(답변)" value={formatPercent(run.mean_fact_recall)} />}
+        {run.with_answers && <Stat label="근거 수치 일치율(답변)" value={formatPercent(run.mean_faithfulness)} />}
         {run.with_answers && <Stat label="거절률(답 없음 질문)" value={formatPercent(run.mean_abstain_rate)} />}
       </StatStrip>
       <div className="ds-table-wrap" style={{ maxHeight: 220, overflowY: 'auto' }}>

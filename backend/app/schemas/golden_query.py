@@ -60,6 +60,9 @@ class GoldenEvalQueryResult(BaseModel):
     expected_facts: list[str] | None = None
     facts_found: list[str] | None = None
     fact_recall: float | None = None
+    # 답에 나온 수치 가운데 인용한 근거 본문에도 있는 비율. 수치가 없는 답은 null(2026-12-17)
+    faithfulness: float | None = None
+    unsupported_numbers: list[str] | None = None
     # DONE, FAILED. 답 본문은 실행한 사람과 관리자에게만 보인다
     answer_status: str | None = None
     # 답 없음 질의에서 답을 거절했는지(인용 표시가 없는 답)
@@ -91,6 +94,7 @@ class GoldenEvalRunResponse(BaseModel):
     mean_mrr: float | None = None
     with_answers: bool = False
     mean_fact_recall: float | None = None
+    mean_faithfulness: float | None = None
     mean_abstain_rate: float | None = None
     is_baseline: bool = False
     is_regression: bool | None = None
