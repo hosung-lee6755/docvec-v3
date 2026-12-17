@@ -27,6 +27,26 @@ def test_evaluate_condition_matches_field_value():
     assert _evaluate_condition(condition, {"is_valid": False}) is False
 
 
+def test_evaluate_condition_does_not_treat_booleans_and_numbers_as_equal():
+    # 파이썬에서는 True == 1, False == 0이지만, 화면에서 "참"으로 건 조건이 숫자 1에 걸리면 안 된다
+    assert _evaluate_condition({"output_field": "f", "equals": True}, {"f": 1}) is False
+    assert _evaluate_condition({"output_field": "f", "equals": False}, {"f": 0}) is False
+    assert _evaluate_condition({"output_field": "f", "equals": 1}, {"f": True}) is False
+    assert _evaluate_condition({"output_field": "f", "equals": 0}, {"f": False}) is False
+
+
+def test_evaluate_condition_still_matches_numbers_and_text():
+    assert _evaluate_condition({"output_field": "n", "equals": 1}, {"n": 1}) is True
+    assert _evaluate_condition({"output_field": "n", "equals": 1}, {"n": 1.0}) is True
+    assert _evaluate_condition({"output_field": "n", "equals": 2}, {"n": 1}) is False
+    assert _evaluate_condition({"output_field": "s", "equals": "ok"}, {"s": "ok"}) is True
+    assert _evaluate_condition({"output_field": "s", "equals": "ok"}, {"s": "no"}) is False
+
+
+def test_evaluate_condition_missing_field_never_matches_a_value():
+    assert _evaluate_condition({"output_field": "gone", "equals": True}, {}) is False
+
+
 def _mock_db(*, edges=None, edge_count=0, run_step_first=None, run_step_count=0, get_map=None):
     db = MagicMock()
 

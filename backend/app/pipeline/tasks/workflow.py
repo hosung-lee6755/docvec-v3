@@ -69,7 +69,15 @@ def step_queue_for_block(block) -> str:
 def _evaluate_condition(condition: dict | None, output: dict) -> bool:
     if condition is None:
         return True
-    return output.get(condition.get("output_field")) == condition.get("equals")
+    return _same_value(output.get(condition.get("output_field")), condition.get("equals"))
+
+
+def _same_value(actual: object, expected: object) -> bool:
+    """조건 값 비교. 파이썬은 True == 1, False == 0이라 불리언과 숫자를 구분하지 않으면
+    "참"으로 건 조건이 숫자 1에도 걸린다. 불리언은 불리언끼리만 같다고 본다."""
+    if isinstance(actual, bool) != isinstance(expected, bool):
+        return False
+    return actual == expected
 
 
 def _serialize(obj) -> bytes:

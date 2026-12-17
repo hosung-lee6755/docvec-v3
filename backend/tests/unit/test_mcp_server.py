@@ -304,6 +304,40 @@ async def test_daily_call_cap_can_be_turned_off_with_zero(world, client, monkeyp
     assert "mcp_call_day" not in buckets
 
 
+async def test_daily_call_cap_counts_in_real_redis_and_sets_a_24_hour_window(world, client, monkeypatch):
+    # 위 테스트들은 제한 함수를 가짜로 바꾼다. 여기서는 실제 Redis 카운터가 한도에서 막는지 확인한다.
+    import redis
+
+    from app.core import rate_limit
+
+    probe = redis.from_url(settings.redis_url)
+    try:
+        probe.ping()
+    except Exception:
+        pytest.skip("Redis에 연결할 수 없어 실제 카운터를 확인할 수 없다")
+
+    raw = (await _issue(world))["token"]
+    key = f"ratelimit:mcp_call_day:user:{world.alice.id}"
+    probe.delete(key)
+    monkeypatch.setattr(rate_limit, "_client", None)
+    # 이 파일의 자동 픽스처가 제한 함수를 가짜로 바꿔 두므로, 이 테스트에서만 진짜 함수로 되돌린다
+    monkeypatch.setattr(mcp_server, "enforce_user_rate_limit", rate_limit.enforce_user_rate_limit)
+    monkeypatch.setattr(settings, "mcp_calls_per_day", 2)
+    try:
+        results = []
+        for _ in range(3):
+            body = (await _post(client, raw, _rpc("tools/call", {"name": "list_collections"}))).json()
+            results.append(body["result"]["isError"])
+
+        assert results == [False, False, True]
+        assert 86300 < probe.ttl(key) <= 86400
+        rows = (await world.db.scalars(select(AuditLog).where(AuditLog.action == "mcp.tool_call"))).all()
+        assert [r.detail.get("error") for r in rows].count("daily_limit") == 1
+    finally:
+        probe.delete(key)
+        probe.close()
+
+
 # -- 답변 도구 -----------------------------------------------------------------
 
 def _fake_asyncio(on_sleep):

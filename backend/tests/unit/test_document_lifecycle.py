@@ -402,6 +402,38 @@ def test_expiry_warning_is_sent_again_after_the_expiry_date_was_extended(world):
     assert doc in lc.warn_expiring_documents_sync(world.db, within_days=7)
 
 
+def _warning_body(world) -> str:
+    from app.db.models.notification import Notification
+
+    row = world.db.query(Notification).filter(
+        Notification.user_id == world.owner.id, Notification.kind == "document_expiring"
+    ).one()
+    return row.body
+
+
+def test_expiry_warning_text_says_how_many_days_are_left(world):
+    now = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
+    world.doc(expires_at=now + timedelta(days=3))
+    world.db.commit()
+
+    lc.warn_expiring_documents_sync(world.db, within_days=7, now=now)
+    world.db.commit()
+
+    assert _warning_body(world).startswith("3일 뒤 만료됩니다.")
+
+
+def test_expiry_warning_text_rounds_partial_days_down_and_says_today_inside_the_last_day(world):
+    now = datetime(2026, 12, 20, 9, 0, tzinfo=timezone.utc)
+    world.doc(expires_at=now + timedelta(hours=5))
+    world.db.commit()
+
+    lc.warn_expiring_documents_sync(world.db, within_days=7, now=now)
+    world.db.commit()
+
+    # 만료까지 하루가 안 남았으면 "0일 뒤"가 아니라 "오늘"이라고 말한다
+    assert _warning_body(world).startswith("오늘 만료됩니다.")
+
+
 def test_expiry_sweep_tells_the_uploader_the_document_was_archived(world):
     due = world.doc(expires_at=PAST)
     world.db.commit()
