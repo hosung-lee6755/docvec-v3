@@ -358,6 +358,31 @@ async def test_delete_collection_cascades_documents_runs_chats_goldens_members(w
 
 
 @pytest.mark.asyncio
+async def test_delete_collection_also_removes_summary_index_points(world, qdrant):
+    """문서 삭제는 요약 색인(document_summaries)도 지우는데 컬렉션 삭제만 빠져 있어 고아 포인트가 남았다."""
+    db, owner, col = world["db"], world["owner"], world["collection"]
+    first = await make_document(db, owner, col)
+    second = await make_document(db, owner, col)
+
+    with patch("app.services.summary_index.delete_document_summary") as forget:
+        await api.delete_collection(U(col.id), db, owner)
+
+    assert sorted(c.args[0] for c in forget.call_args_list) == sorted([str(first.id), str(second.id)])
+
+
+@pytest.mark.asyncio
+async def test_delete_collection_survives_summary_index_failure(world, qdrant):
+    db, owner, col = world["db"], world["owner"], world["collection"]
+    await make_document(db, owner, col)
+
+    with patch("app.services.summary_index.delete_document_summary", side_effect=RuntimeError("qdrant down")):
+        result = await api.delete_collection(U(col.id), db, owner)
+
+    assert result == {"message": "Collection deleted"}
+    assert await _count(db, Collection, Collection.id == col.id) == 0
+
+
+@pytest.mark.asyncio
 async def test_delete_collection_permissions(world, qdrant):
     db = world["db"]
     admin = await make_user(db, "admin", "root")

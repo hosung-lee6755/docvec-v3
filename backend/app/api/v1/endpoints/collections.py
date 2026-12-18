@@ -526,6 +526,7 @@ async def cascade_delete_collection(db: AsyncSession, collection: Collection) ->
     """
     from app.services.qdrant_service import qdrant_service
     from app.services.storage import storage_service
+    from app.services.summary_index import delete_document_summary
 
     docs = (
         await db.scalars(select(Document).where(Document.collection_id == collection.id))
@@ -553,6 +554,11 @@ async def cascade_delete_collection(db: AsyncSession, collection: Collection) ->
 
     for doc in docs:
         qdrant_service.delete_by_document(settings.qdrant_collection_name, str(doc.id))
+        # 문서 삭제와 똑같이 요약 색인도 지운다. 빠뜨리면 컬렉션을 지워도 요약 포인트가 고아로 남는다.
+        try:
+            delete_document_summary(str(doc.id))
+        except Exception:  # noqa: BLE001 - 색인 정리가 실패해도 컬렉션 삭제는 계속한다
+            logging.getLogger(__name__).warning("failed to delete document summary: %s", doc.id, exc_info=True)
         # 같은 원본 키를 다른 컬렉션의 문서가 참조하면 객체를 남긴다(이 컬렉션 문서는 제외).
         await release_original(
             db, storage_service, settings.minio_bucket_originals, doc.minio_key,
