@@ -37,6 +37,11 @@ COPY scripts/install_original_preview_tools.sh /tmp/
 RUN sh /tmp/install_original_preview_tools.sh && rm -f /tmp/install_original_preview_tools.sh
 COPY . .
 RUN poetry install --without dev
+# docling 2.155부터 실제 코드는 docling-slim 패키지에 있습니다. poetry가 예전 docling을 지우면서
+# docling-slim 파일까지 지워 PDF 추출이 실패한 일이 있어(2026-12-21) 다시 설치하고 불러오기를 확인합니다.
+RUN v=$(/app/.venv/bin/python -c "import importlib.metadata as m; print(m.version('docling-slim'))") \
+    && /app/.venv/bin/python -m pip install --no-deps --force-reinstall "docling-slim==$v" \
+    && /app/.venv/bin/python -c "import docling.datamodel.base_models, docling.document_converter"
 
 FROM base AS development
 RUN poetry install --no-root
@@ -45,5 +50,10 @@ COPY scripts/install_original_preview_tools.sh /tmp/
 RUN sh /tmp/install_original_preview_tools.sh && rm -f /tmp/install_original_preview_tools.sh
 COPY . .
 RUN poetry install
+# docling 2.155부터 실제 코드는 docling-slim 패키지에 있습니다. poetry가 예전 docling을 지우면서
+# docling-slim 파일까지 지워 PDF 추출이 실패한 일이 있어(2026-12-21) 다시 설치하고 불러오기를 확인합니다.
+RUN v=$(/app/.venv/bin/python -c "import importlib.metadata as m; print(m.version('docling-slim'))") \
+    && /app/.venv/bin/python -m pip install --no-deps --force-reinstall "docling-slim==$v" \
+    && /app/.venv/bin/python -c "import docling.datamodel.base_models, docling.document_converter"
 
 CMD ["poetry", "run", "celery", "-A", "app.pipeline.celery_app", "worker", "--loglevel=info", "--concurrency=4", "-Q", "critical,high,normal,low,embed"]
