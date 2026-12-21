@@ -49,7 +49,21 @@ describe('ServiceTokenModal', () => {
     fireEvent.click(screen.getByRole('button', { name: '발급' }))
 
     await waitFor(() => expect(createMutateAsync).toHaveBeenCalledWith({
-      name: 'EviCase 연동', expires_in_days: 90, collection_ids: ['c-2'],
+      name: 'EviCase 연동', expires_in_days: 90, collection_ids: ['c-2'], scopes: [],
+    }))
+  })
+
+  it('sends the users:status scope only when the admin grants it', async () => {
+    createMutateAsync.mockResolvedValue({ token: 'dvp_secret_once', name: 'EviCase 연동' })
+    renderModal()
+
+    fireEvent.change(screen.getByLabelText('토큰 이름'), { target: { value: 'EviCase 연동' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: '계약 문서' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /사용자 계정 상태 조회/ }))
+    fireEvent.click(screen.getByRole('button', { name: '발급' }))
+
+    await waitFor(() => expect(createMutateAsync).toHaveBeenCalledWith({
+      name: 'EviCase 연동', expires_in_days: 90, collection_ids: ['c-1'], scopes: ['users:status'],
     }))
   })
 

@@ -17,6 +17,9 @@ from app.db.models.user import AUTH_SOURCE_SYSTEM, User
 TOKEN_PREFIX = "dvp_"
 KIND_PERSONAL = "personal"
 KIND_SERVICE = "service"
+# 서비스 토큰에 관리자가 붙일 수 있는 권한. 목록을 늘리면 발급 화면과 검증 API도 함께 바꾼다.
+SCOPE_USERS_STATUS = "users:status"
+SERVICE_SCOPES = (SCOPE_USERS_STATUS,)
 # 한 관리자가 동시에 발급해 둘 수 있는 서비스 토큰 수
 MAX_SERVICE_TOKENS_PER_ISSUER = 20
 _DISPLAY_PREFIX_LEN = 8
@@ -59,6 +62,7 @@ async def active_token_count(db: AsyncSession, user_id, kind: str = KIND_PERSONA
 async def issue_token(
     db: AsyncSession, user: User, name: str, days: int,
     *, kind: str = KIND_PERSONAL, collection_ids: list[str] | None = None,
+    scopes: list[str] | None = None,
 ) -> tuple[PersonalAccessToken, str]:
     """토큰을 만들고 (행, 원문)을 돌려준다. 커밋은 호출자가 한다.
     서비스 토큰(kind=service)은 개인 토큰 수 제한과 따로 세고, collection_ids 범위만 볼 수 있다."""
@@ -73,6 +77,7 @@ async def issue_token(
         user_id=user.id, name=name, token_prefix=raw[:_DISPLAY_PREFIX_LEN], token_hash=hash_token(raw),
         created_at=now, expires_at=now + timedelta(days=days),
         kind=kind, collection_ids=[str(c) for c in collection_ids] if collection_ids is not None else None,
+        scopes=list(scopes) if scopes else None,
     )
     db.add(token)
     await db.flush()
@@ -92,7 +97,7 @@ async def authenticate_token(db: AsyncSession, raw: str | None) -> tuple[User, P
     if _naive(token.expires_at) <= now:
         raise TokenRejected("expired")
     user = await db.get(User, token.user_id)
-    if user is None or not user.is_active or user.auth_source == AUTH_SOURCE_SYSTEM:
+    if user is None or not user.can_sign_in:
         raise TokenRejected("account unavailable")
     if token.last_used_at is None or _naive(token.last_used_at) + _TOUCH_INTERVAL <= now:
         await db.execute(

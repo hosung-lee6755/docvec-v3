@@ -170,7 +170,7 @@ async def login(
         source = AUTH_SOURCE_LDAP
     else:
         await _fail(401, "Invalid credentials")
-    if not user.is_active:
+    if not user.can_sign_in:
         log_audit(
             db, str(user.id), "auth.login_failed", "user", str(user.id),
             detail={"reason": "disabled"}, ip_address=http_request.client.host,

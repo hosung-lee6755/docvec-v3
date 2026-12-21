@@ -5,6 +5,7 @@
 MCP가 꺼져 있으면(`MCP_ENABLED=false`) 발급을 막는다. 목록과 회수는 꺼져 있어도 된다.
 """
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -61,6 +62,7 @@ def _token_out(t: PersonalAccessToken, user: User | None = None) -> dict:
         "id": str(t.id), "name": t.name, "token_prefix": t.token_prefix, "created_at": t.created_at,
         "expires_at": t.expires_at, "last_used_at": t.last_used_at, "revoked_at": t.revoked_at, "status": status,
         "kind": t.kind or KIND_PERSONAL, "collection_ids": t.collection_ids,
+        "scopes": t.scopes or [],
     }
     if user is not None:
         out.update(user_id=str(user.id), username=user.username, email=user.email)
@@ -109,10 +111,17 @@ class ServiceTokenCreate(TokenCreate):
     """사람 계정이 없는 외부 시스템(예: EviCase)용 읽기 전용 토큰. 범위는 컬렉션으로만 정한다."""
 
     collection_ids: list[UUID] = Field(min_length=1, max_length=_MAX_SERVICE_COLLECTIONS)
+    # 컬렉션 범위와 별개로 붙이는 권한. 관리자가 고른 것만 토큰에 실린다(기본은 없음).
+    scopes: list[Literal["users:status"]] = Field(default_factory=list)
 
     @field_validator("collection_ids")
     @classmethod
     def _unique(cls, v: list[UUID]) -> list[UUID]:
+        return list(dict.fromkeys(v))
+
+    @field_validator("scopes")
+    @classmethod
+    def _unique_scopes(cls, v: list[str]) -> list[str]:
         return list(dict.fromkeys(v))
 
 
@@ -132,7 +141,8 @@ async def create_service_token(
         await check_collection_access(db, collection_id, current_user, min_role="viewer")
     try:
         token, raw = await issue_token(db, current_user, data.name, data.expires_in_days,
-                                       kind=KIND_SERVICE, collection_ids=[str(c) for c in data.collection_ids])
+                                       kind=KIND_SERVICE, collection_ids=[str(c) for c in data.collection_ids],
+                                       scopes=data.scopes)
     except TokenLimitReached:
         raise HTTPException(
             status_code=409,
@@ -142,6 +152,7 @@ async def create_service_token(
         raise HTTPException(status_code=403, detail="이 계정은 토큰을 발급할 수 없습니다.") from None
     log_audit(db, str(current_user.id), "access_token.create", "access_token", str(token.id),
               detail={"name": token.name, "kind": KIND_SERVICE, "collection_ids": token.collection_ids,
+                      "scopes": token.scopes or [],
                       "expires_at": token.expires_at.isoformat()})
     await db.commit()
     return {**_token_out(token), "token": raw}

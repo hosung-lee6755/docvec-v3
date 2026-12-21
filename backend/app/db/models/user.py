@@ -58,3 +58,8 @@ class User(Base):
     updated_at: Mapped[datetime] = mapped_column(
         UTCDateTime, default=datetime.utcnow, onupdate=datetime.utcnow
     )
+
+    @property
+    def can_sign_in(self) -> bool:
+        """로그인과 토큰 인증이 함께 쓰는 계정 허용 조건. 비활성이거나 시스템 계정이면 어떤 경로로도 들어갈 수 없다."""
+        return bool(self.is_active) and self.auth_source != AUTH_SOURCE_SYSTEM

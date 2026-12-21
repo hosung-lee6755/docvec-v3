@@ -36,3 +36,5 @@ class PersonalAccessToken(Base):
     # 안에서 collection_ids에 적힌 컬렉션만 본다(사람 계정이 없는 외부 시스템용, 2026-12-15).
     kind: Mapped[str] = mapped_column(String(10), default="personal", server_default="personal")
     collection_ids: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # 서비스 토큰에 관리자가 붙인 추가 권한(예: users:status). 없으면 None이고, 없는 권한의 호출은 403이다.
+    scopes: Mapped[list | None] = mapped_column(JSON, nullable=True)

@@ -10,6 +10,7 @@ interface ServiceTokenModalProps {
 }
 
 const DEFAULT_EXPIRY_DAYS = 90
+const USERS_STATUS_SCOPE = 'users:status'
 
 /**
  * 관리자가 사람 계정이 없는 외부 시스템(예: EviCase)에 줄 읽기 전용 토큰을 발급한다.
@@ -21,6 +22,7 @@ export default function ServiceTokenModal({ isOpen, onClose }: ServiceTokenModal
   const [name, setName] = useState('')
   const [days, setDays] = useState(String(DEFAULT_EXPIRY_DAYS))
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
+  const [canReadUserStatus, setCanReadUserStatus] = useState(false)
   const [issuedToken, setIssuedToken] = useState<string | null>(null)
 
   const collections = collectionsData?.items ?? []
@@ -41,6 +43,7 @@ export default function ServiceTokenModal({ isOpen, onClose }: ServiceTokenModal
     setName('')
     setDays(String(DEFAULT_EXPIRY_DAYS))
     setSelected(new Set())
+    setCanReadUserStatus(false)
     setIssuedToken(null)
     onClose()
   }
@@ -58,6 +61,7 @@ export default function ServiceTokenModal({ isOpen, onClose }: ServiceTokenModal
         name: name.trim(),
         expires_in_days: expiresInDays,
         collection_ids: [...selected],
+        scopes: canReadUserStatus ? [USERS_STATUS_SCOPE] : [],
       })
       setIssuedToken(issued.token)
     } catch {
@@ -114,6 +118,20 @@ export default function ServiceTokenModal({ isOpen, onClose }: ServiceTokenModal
                 {c.name}
               </label>
             ))}
+          </fieldset>
+          <fieldset className="user-account-form__group">
+            <legend>추가 권한</legend>
+            <label style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center' }}>
+              <input
+                type="checkbox"
+                checked={canReadUserStatus}
+                onChange={(e) => setCanReadUserStatus(e.target.checked)}
+              />
+              사용자 계정 상태 조회(users:status)
+            </label>
+            <p className="user-settings__muted">
+              켜면 이 토큰으로 계정 id 목록의 활성 여부만 물을 수 있습니다. 이름이나 이메일은 나가지 않습니다.
+            </p>
           </fieldset>
           {createToken.isError && <ErrorAlert error={createToken.error} message="서비스 토큰을 발급하지 못했습니다." />}
         </div>
