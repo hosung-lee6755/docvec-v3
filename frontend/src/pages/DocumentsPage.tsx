@@ -118,7 +118,11 @@ export default function DocumentsPage() {
   const { data: collectionsData } = useCollections(projectId)
 
   // 요약 띠는 /stats 값을 쓴다. 한 페이지만 세면 표시 건수에 따라 값이 달라졌다. 프로젝트 화면이면 그 프로젝트만 센다
-  const { data: stats } = useDocumentStats(undefined, projectId)
+  // 요약 카드 범위는 목록 범위와 같다. 컬렉션 필터가 있으면 그 컬렉션, 없으면 프로젝트 전체
+  const { data: stats } = useDocumentStats(undefined, { projectId, collectionId: filterCollectionId || undefined })
+  const statsScopeLabel = filterCollectionId
+    ? `컬렉션: ${collectionsData?.items.find((c) => c.id === filterCollectionId)?.name ?? '선택한 컬렉션'}`
+    : projectId ? '프로젝트 전체' : '전체 문서'
   const waitingCount = stats?.waiting_review ?? 0
   const failedCount = stats?.failed ?? 0
 
@@ -210,6 +214,7 @@ export default function DocumentsPage() {
         }
       />
 
+      <p className="documents-stat-scope" data-testid="stat-scope">{statsScopeLabel}</p>
       <StatStrip>
         {/* 네 칸 모두 누르면 목록을 그 범위로 거른다. '전체'는 상태만이 아니라 모든 거르기를 지운다(2026-11-27) */}
         <Stat

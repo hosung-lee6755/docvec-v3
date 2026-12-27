@@ -15,9 +15,17 @@ export interface DocumentStats {
 export const DOCUMENT_STATS_QUERY_KEY = ['stats'] as const
 const STATS_REFRESH_MS = 10000
 
-export async function fetchDocumentStats(projectId?: string): Promise<DocumentStats> {
+export interface DocumentStatsScope {
+  projectId?: string
+  collectionId?: string
+}
+
+export async function fetchDocumentStats(scope: DocumentStatsScope = {}): Promise<DocumentStats> {
+  const params: Record<string, string> = {}
+  if (scope.projectId) params.project_id = scope.projectId
+  if (scope.collectionId) params.collection_id = scope.collectionId
   const { data } = await apiClient.get<DocumentStats>('/stats', {
-    params: projectId ? { project_id: projectId } : undefined,
+    params: Object.keys(params).length > 0 ? params : undefined,
   })
   return data
 }
@@ -32,10 +40,19 @@ export async function fetchDocumentStats(projectId?: string): Promise<DocumentSt
  */
 export type StatsRefetchInterval = number | false | ((query: Query<DocumentStats>) => number | false)
 
-export function useDocumentStats(refetchInterval: StatsRefetchInterval = STATS_REFRESH_MS, projectId?: string) {
+/** 컬렉션 범위를 주면 그 컬렉션 문서만 센다. 프로젝트 범위와 함께 주면 둘 다 적용한다(목록 거르기와 같다). */
+export function useDocumentStats(
+  refetchInterval: StatsRefetchInterval = STATS_REFRESH_MS,
+  scope: DocumentStatsScope = {},
+) {
+  const { projectId, collectionId } = scope
+  const scopeKey = [
+    ...(projectId ? ['project', projectId] : []),
+    ...(collectionId ? ['collection', collectionId] : []),
+  ]
   return useQuery({
-    queryKey: projectId ? [...DOCUMENT_STATS_QUERY_KEY, 'project', projectId] : DOCUMENT_STATS_QUERY_KEY,
-    queryFn: () => fetchDocumentStats(projectId),
+    queryKey: scopeKey.length > 0 ? [...DOCUMENT_STATS_QUERY_KEY, ...scopeKey] : DOCUMENT_STATS_QUERY_KEY,
+    queryFn: () => fetchDocumentStats(scope),
     refetchInterval,
   })
 }

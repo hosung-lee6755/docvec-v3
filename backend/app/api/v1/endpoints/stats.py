@@ -7,7 +7,7 @@ from sqlalchemy import and_, case, false, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.v1.deps import get_current_user
-from app.api.v1.permissions import accessible_collection_ids, check_project_access
+from app.api.v1.permissions import accessible_collection_ids, check_collection_access, check_project_access
 from app.services.access_policy import LIFECYCLE_SUPERSEDED, build_access_context, document_visibility_clause
 from app.db.models.document import Document
 from app.db.models.quality_report import QualityReport
@@ -67,6 +67,7 @@ async def get_stats(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
     project_id: UUID | None = None,
+    collection_id: UUID | None = None,
 ):
     # Match list_documents visibility scope: include not only owned documents but
     # also documents in accessible (shared) collections. Filtering only created_by
@@ -81,6 +82,10 @@ async def get_stats(
         await check_project_access(db, project_id, current_user, min_role="viewer")
         shared_ids = await accessible_collection_ids(db, current_user, project_id=project_id)
         doc_scope = and_(doc_scope, Document.collection_id.in_(shared_ids) if shared_ids else false())
+    if collection_id is not None:
+        # 컬렉션 범위 요약은 그 컬렉션에 접근 권한이 있을 때만 주고, 권한 범위 안의 문서만 센다
+        await check_collection_access(db, collection_id, current_user, min_role="viewer")
+        doc_scope = and_(doc_scope, Document.collection_id == collection_id)
 
     total_documents = await db.scalar(
         select(func.count(Document.id)).where(doc_scope)

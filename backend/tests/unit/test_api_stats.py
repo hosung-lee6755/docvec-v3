@@ -89,6 +89,39 @@ async def test_get_stats_empty_for_user_without_data(world):
     }
 
 
+@pytest.mark.asyncio
+async def test_get_stats_for_a_collection_counts_only_that_collection(world):
+    # 컬렉션에서 들어온 문서 목록의 요약 카드는 그 컬렉션 문서만 센다(프로젝트 전체 수와 달라야 한다)
+    db, owner, other = world["db"], world["owner"], world["other"]
+    project = await make_project(db, owner, "p")
+    cool = await make_collection(db, owner, project, name="cool")
+    power = await make_collection(db, owner, project, name="power")
+    for _ in range(3):
+        await make_document(db, owner, cool, status="INDEXED")
+    await make_document(db, owner, power, status="FAILED")
+    await db.flush()
+
+    whole = await api.get_stats(db, owner, project_id=project.id)
+    in_cool = await api.get_stats(db, owner, collection_id=cool.id)
+
+    assert whole["total_documents"] == 4
+    assert (in_cool["total_documents"], in_cool["indexed"], in_cool["failed"]) == (3, 3, 0)
+
+
+@pytest.mark.asyncio
+async def test_get_stats_for_a_collection_requires_access_to_it(world):
+    from fastapi import HTTPException
+
+    db, owner, other = world["db"], world["owner"], world["other"]
+    private = await make_collection(db, owner, None, name="private")
+    await make_document(db, owner, private, status="INDEXED")
+    await db.flush()
+
+    with pytest.raises(HTTPException) as exc:
+        await api.get_stats(db, other, collection_id=private.id)
+    assert exc.value.status_code in (403, 404)
+
+
 # ---------- /stats/processing ----------
 
 async def _run(db, version, doc, status, trigger="UPLOAD", created=None, **fields) -> WorkflowRun:
