@@ -170,7 +170,7 @@ export function DocumentsTable({
                   </div>
                 ) : (
                   <div className="documents-cell-actions">
-                    <IconButton label="삭제" tone="danger" onClick={() => onDeleteClick(doc.id)}>
+                    <IconButton label="문서 삭제" tone="danger" onClick={() => onDeleteClick(doc.id)}>
                       <Trash2 size={14} />
                     </IconButton>
                   </div>

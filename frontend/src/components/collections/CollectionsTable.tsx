@@ -22,6 +22,7 @@ interface CollectionsTableProps {
 }
 
 const CANNOT_EDIT_TITLE = '편집 권한이 있어야 수정할 수 있습니다'
+const CANNOT_DELETE_TITLE = '소유자 또는 관리자만 컬렉션을 삭제할 수 있습니다'
 
 // 재임베딩 상태 줄. 진행 중이면 스피너, 실패하면 경고 글자로 보여 준다.
 function ReembedNote({ collection }: { collection: Collection }) {
@@ -61,7 +62,7 @@ function RowActions({
   if (isConfirming) {
     return (
       <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', whiteSpace: 'nowrap' }}>
-        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-danger)' }}>삭제하시겠습니까?</span>
+        <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-danger)' }}>문서와 채팅까지 모두 지워집니다. 삭제하시겠습니까?</span>
         <Button size="sm" variant="danger" disabled={isDeleting} onClick={async () => {
           await onDelete()
           setIsConfirming(false)
@@ -88,8 +89,13 @@ function RowActions({
       </IconButton>
       <IconButton label="골든 쿼리 평가" onClick={onGoldenEval}><BarChart3 size={16} aria-hidden="true" /></IconButton>
       <IconButton label="벡터 DB 현황" onClick={onVectorStats}><Layers size={16} aria-hidden="true" /></IconButton>
-      {(collection.is_owner || isAdmin) && (
-        <IconButton label="삭제" tone="danger" onClick={() => setIsConfirming(true)}>
+      {(collection.is_owner || isAdmin) ? (
+        <IconButton label="컬렉션 삭제" tone="danger" onClick={() => setIsConfirming(true)}>
+          <Trash2 size={16} aria-hidden="true" />
+        </IconButton>
+      ) : (
+        // 꺼진 이유를 툴팁으로 보여 준다(이유 없이 비활성화되어 보이던 문제)
+        <IconButton label="컬렉션 삭제" tone="danger" disabled title={CANNOT_DELETE_TITLE}>
           <Trash2 size={16} aria-hidden="true" />
         </IconButton>
       )}

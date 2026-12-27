@@ -692,11 +692,14 @@ export function useReprocessDocument() {
   })
 }
 
+// 삭제 요청은 이 시간을 넘기면 실패로 끝낸다. 응답 없이 처리 중으로 남지 않게 하고, 실패 사유를 화면에 보인다
+export const DELETE_REQUEST_TIMEOUT_MS = 60000
+
 export function useDeleteDocument() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async (id: string) => {
-      await apiClient.delete(`/documents/${id}`)
+      await apiClient.delete(`/documents/${id}`, { timeout: DELETE_REQUEST_TIMEOUT_MS })
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['documents'] })
@@ -708,7 +711,7 @@ export function useBatchDeleteDocuments() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async (ids: string[]) => {
-      await apiClient.delete('/documents/batch', { data: { ids } })
+      await apiClient.delete('/documents/batch', { data: { ids }, timeout: DELETE_REQUEST_TIMEOUT_MS })
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['documents'] })

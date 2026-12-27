@@ -163,7 +163,7 @@ export function useDeleteCollection() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async (id: string) => {
-      await apiClient.delete(`/collections/${id}`)
+      await apiClient.delete(`/collections/${id}`, { timeout: 60000 })
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['collections'] })

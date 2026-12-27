@@ -40,7 +40,7 @@ function ProjectRowActions({
         </IconButton>
       )}
       {(project.is_owner || isAdmin) && (
-        <IconButton label="삭제" tone="danger" onClick={(e) => { e.stopPropagation(); onAskDelete() }}>
+        <IconButton label="프로젝트 삭제" tone="danger" onClick={(e) => { e.stopPropagation(); onAskDelete() }}>
           <Trash2 size={13} aria-hidden="true" />
         </IconButton>
       )}
@@ -58,6 +58,8 @@ function ProjectSidebar({
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingName, setEditingName] = useState('')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  // 프로젝트 삭제는 이름을 그대로 입력해야 진행된다(위험도가 높아 실수로 누르는 것을 막는다)
+  const [confirmName, setConfirmName] = useState('')
 
   const startEdit = (p: Project) => {
     setEditingId(p.id)
@@ -130,15 +132,31 @@ function ProjectSidebar({
                   </IconButton>
                 </>
               ) : confirmDeleteId === p.id ? (
-                <>
-                  <span style={{ flex: '1 1 auto', fontSize: 'var(--text-xs)', color: 'var(--color-danger)' }}>삭제할까요?</span>
-                  <IconButton label="삭제 확인" tone="danger" onClick={(e) => { e.stopPropagation(); handleDelete(p.id) }}>
-                    <Check size={14} aria-hidden="true" />
-                  </IconButton>
-                  <IconButton label="취소" onClick={(e) => { e.stopPropagation(); setConfirmDeleteId(null) }}>
-                    <X size={14} aria-hidden="true" />
-                  </IconButton>
-                </>
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  style={{ flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 'var(--space-1)' }}
+                >
+                  <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-danger)' }}>
+                    컬렉션, 문서, 채팅이 모두 지워집니다. 확인하려면 프로젝트 이름을 그대로 입력하세요.
+                  </span>
+                  <Input
+                    aria-label="확인용 프로젝트 이름"
+                    value={confirmName}
+                    onChange={(e) => setConfirmName(e.target.value)}
+                    placeholder={p.name}
+                  />
+                  <div style={{ display: 'flex', gap: 'var(--space-1)' }}>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      disabled={confirmName !== p.name || deleteProject.isPending}
+                      onClick={() => handleDelete(p.id)}
+                    >
+                      프로젝트 삭제
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setConfirmDeleteId(null)}>취소</Button>
+                  </div>
+                </div>
               ) : (
                 <>
                   {/* 행 전체 클릭과 별개로, 키보드와 화면 낭독기가 쓸 수 있는 진짜 단추를 둔다. */}
@@ -159,7 +177,7 @@ function ProjectSidebar({
                     project={p}
                     isAdmin={isAdmin}
                     onStartEdit={() => startEdit(p)}
-                    onAskDelete={() => setConfirmDeleteId(p.id)}
+                    onAskDelete={() => { setConfirmName(''); setConfirmDeleteId(p.id) }}
                   />
                 </>
               )}
