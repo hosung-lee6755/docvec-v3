@@ -324,7 +324,8 @@ services:
         condition: service_healthy
       objectstore:
         condition: service_healthy
-    command: poetry run celery -A app.pipeline.celery_app worker --loglevel=info --concurrency=1 --prefetch-multiplier=1 -O fair -Q extract --max-memory-per-child=8000000
+    # 동시 처리 수는 EXTRACT_CONCURRENCY로 정한다(기본 2). RTX 3080 Ti 12GB에서 docling 두 벌이 들어간다는 실측 전 기본값이며, nvidia-smi로 VRAM 여유를 보고 조정한다
+    command: poetry run celery -A app.pipeline.celery_app worker --loglevel=info --concurrency=${EXTRACT_CONCURRENCY:-2} --prefetch-multiplier=1 -O fair -Q extract --max-memory-per-child=8000000
   # 로컬 LLM 추론 서버(Ollama). 예전에는 worker-embed 안에서 LLM(3B fp16 약 6GB)을 올려 임베딩, 재순위와
   # 합쳐 GPU 약 10GB를 썼고, 문서 추출과 겹치면 12GB를 넘었다(2026-11-13).
   # 4비트 양자화 모델(3B 약 2.5GB)을 요청이 올 때 올리고, OLLAMA_KEEP_ALIVE 동안 요청이 없으면 내린다.

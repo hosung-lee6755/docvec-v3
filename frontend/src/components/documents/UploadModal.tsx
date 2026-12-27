@@ -63,7 +63,8 @@ export function UploadModal({
   const [uploadCollectionId, setUploadCollectionId] = useState(defaultCollectionId)
   const [uploadWorkflowId, setUploadWorkflowId] = useState('')
   const [analysisWorkflowId, setAnalysisWorkflowId] = useState('')
-  const [skipReview, setSkipReview] = useState(false)
+  // null이면 기본값을 따른다. 파일이 2개 이상이면 기본이 켜짐이고, 사용자가 직접 바꾸면 그 선택을 쓴다
+  const [skipReviewChoice, setSkipReviewChoice] = useState<boolean | null>(null)
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   // 문서 유형: 업로드 전체에 하나(batch), 파일마다 바꾼 값(fileTypes, selectedFiles 와 같은 순서). 빈 값은 자동이다
   const [batchDocumentType, setBatchDocumentType] = useState('')
@@ -95,14 +96,14 @@ export function UploadModal({
     : undefined
 
   const isMultiUpload = selectedFiles.length > 1
-  const effectiveSkipReview = isMultiUpload ? true : skipReview
+  const effectiveSkipReview = skipReviewChoice ?? isMultiUpload
 
   const closeUploadModal = () => {
     onClose()
     setUploadCollectionId(defaultCollectionId)
     setUploadWorkflowId('')
     setAnalysisWorkflowId('')
-    setSkipReview(false)
+    setSkipReviewChoice(null)
     setSelectedFiles([])
     setBatchDocumentType('')
     setFileTypes([])
@@ -390,13 +391,16 @@ export function UploadModal({
               <input
                 type="checkbox"
                 checked={effectiveSkipReview}
-                disabled={isMultiUpload}
-                onChange={(e) => setSkipReview(e.target.checked)}
+                onChange={(e) => setSkipReviewChoice(e.target.checked)}
               />
               <span>
                 검토 없이 자동 진행 (파싱 후 바로 청킹·임베딩까지 처리)
                 {isMultiUpload && (
-                  <span className="documents-check-desc"> — 파일이 2개 이상이면 자동 적용됩니다</span>
+                  <span className="documents-check-desc">
+                    {skipReviewChoice === null
+                      ? ' — 파일이 2개 이상이면 기본으로 켜집니다. 검토하며 확인하려면 해제하세요'
+                      : ' — 직접 고른 설정입니다'}
+                  </span>
                 )}
               </span>
             </label>

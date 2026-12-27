@@ -59,7 +59,8 @@ class Settings(BaseSettings):
     llm_server_keep_alive: str = "10m"
     # Ollama 기본 문맥은 RAG 발췌문과 요약 입력(최대 12,000자)을 잘라 버릴 만큼 짧다.
     llm_server_num_ctx: int = 16384
-    llm_server_timeout_seconds: float = 300.0
+    # 큰 문서는 추론 한 번이 300초를 넘겨 실패했다(2026-12). 모델을 올리는 시간까지 감안해 900초로 둔다
+    llm_server_timeout_seconds: float = 900.0
 
     # Pipeline defaults
     default_chunk_max_tokens: int = 512

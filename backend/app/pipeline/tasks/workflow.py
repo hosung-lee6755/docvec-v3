@@ -11,6 +11,7 @@ import logging
 from datetime import datetime
 from uuid import uuid4
 
+from app.pipeline.block_timeouts import DEFAULT_TIMEOUT_SECONDS, default_block_timeout_seconds
 from app.pipeline.blocks.base import BlockContext, BlockExecutionError
 from app.pipeline.blocks.registry import BLOCK_REGISTRY
 from app.pipeline.celery_app import celery_app
@@ -383,7 +384,7 @@ def start_auto_analysis(db, document, dictionary_version=None) -> None:
         # celery의 hard time_limit 초과는 SIGKILL이라 step.status="RUNNING"
         # 커밋 이후 어떤 예외 핸들러도 못 돌고 그대로 영구 정지한다(2026-07-29
         # 배치 24건 중 24건이 이 경로로 멈춘 것을 로그로 확인).
-        timeout_seconds = (block.config or {}).get("timeoutSeconds", 1800)
+        timeout_seconds = (block.config or {}).get("timeoutSeconds", default_block_timeout_seconds(block.block_type))
         run_workflow_step.apply_async(
             args=[str(analysis_run.id), str(block.id)], time_limit=timeout_seconds,
             queue=step_queue_for_block(block),
@@ -428,7 +429,7 @@ def _advance(
         # Defect 4: target이 None이 아닌지 확인 (타입 힌트로도 보강 필요)
         if target is None:
             continue
-        timeout_seconds = timeout_overrides.get(target.block_type) or (target.config or {}).get("timeoutSeconds", 1800)
+        timeout_seconds = timeout_overrides.get(target.block_type) or (target.config or {}).get("timeoutSeconds", default_block_timeout_seconds(target.block_type))
         if target.block_type == "merge":
             incoming_to_target = db.query(WorkflowEdge).filter(
                 WorkflowEdge.to_block_id == target.id
@@ -687,7 +688,7 @@ def _redispatch_orphaned_run(db, run) -> bool:
         _advance(db, str(run.id), block, output, only_targets=set(missing_targets))
     timeout_overrides = run.timeout_overrides or {}
     for _step, block in stale_pending:
-        timeout_seconds = timeout_overrides.get(block.block_type) or (block.config or {}).get("timeoutSeconds", 1800)
+        timeout_seconds = timeout_overrides.get(block.block_type) or (block.config or {}).get("timeoutSeconds", default_block_timeout_seconds(block.block_type))
         run_workflow_step.apply_async(
             args=[str(run.id), str(block.id)], time_limit=timeout_seconds,
             queue=step_queue_for_block(block),
@@ -745,7 +746,7 @@ def sweep_stuck_workflow_runs() -> dict:
             block = db.get(WorkflowBlockInstance, stuck_step.block_instance_id)
             block_type = block.block_type if block else None
             timeout_seconds = (run.timeout_overrides or {}).get(block_type) or (
-                (block.config or {}).get("timeoutSeconds", 1800) if block else 1800
+                (block.config or {}).get("timeoutSeconds", default_block_timeout_seconds(block.block_type)) if block else DEFAULT_TIMEOUT_SECONDS
             )
             elapsed = _seconds_since(stuck_step.started_at)
             if elapsed <= timeout_seconds + _TIMEOUT_GRACE_SECONDS:
