@@ -42,6 +42,7 @@ from app.services.access_policy import (
 )
 from app.services.access_policy import LIFECYCLE_SUPERSEDED
 from app.services.audit import log_audit
+from app.services.delete_guard import delete_transaction, run_external_cleanup
 from app.services.document_storage import release_original
 
 router = APIRouter()
@@ -278,51 +279,36 @@ async def batch_delete_documents(
         if str(d.created_by) == str(current_user.id) or (d.collection_id and d.collection_id in owned_collection_ids)
     ]
     doc_ids = [doc.id for doc in docs]
-    if doc_ids:
-        await db.execute(delete(ProcessingJob).where(ProcessingJob.document_id.in_(doc_ids)))
-        # Keep workflow run history but drop the document link — the FK would
-        # otherwise abort the delete (and previous attempts had already wiped
-        # storage before hitting it, leaving zombie documents).
-        await _detach_runs(db, doc_ids)
-
-    # Commit the DB delete FIRST: external cleanup below is best-effort and
-    # must never resurrect rows by failing mid-way.
     cleanup = [(str(doc.id), doc.minio_key, list(doc.images or [])) for doc in docs]
     removed_versions = [(doc.lineage_id, doc.lifecycle_state, doc.collection_id) for doc in docs]
-    for doc in docs:
-        # 감사 항목은 세션에 쌓였다가 아래 commit과 함께 저장된다(커밋 뒤에 호출하면 유실).
-        log_audit(
-            db, str(current_user.id), "document.delete", "document", str(doc.id),
-            detail={"filename": doc.filename},
-        )
-        await db.delete(doc)
-    await db.commit()
+    # 잠금 대기에 상한을 둔다. 막히면 응답 없이 멈추지 않고 409로 끝난다.
+    async with delete_transaction(db):
+        if doc_ids:
+            await db.execute(delete(ProcessingJob).where(ProcessingJob.document_id.in_(doc_ids)))
+            # Keep workflow run history but drop the document link — the FK would
+            # otherwise abort the delete (and previous attempts had already wiped
+            # storage before hitting it, leaving zombie documents).
+            await _detach_runs(db, doc_ids)
+        # Commit the DB delete FIRST: external cleanup below is best-effort and
+        # must never resurrect rows by failing mid-way.
+        for doc in docs:
+            # 감사 항목은 세션에 쌓였다가 아래 commit과 함께 저장된다(커밋 뒤에 호출하면 유실).
+            log_audit(
+                db, str(current_user.id), "document.delete", "document", str(doc.id),
+                detail={"filename": doc.filename},
+            )
+            await db.delete(doc)
+        await db.commit()
     await _after_version_delete(db, removed_versions)
 
     for doc_id, minio_key, images in cleanup:
-        # Defect E: Wrap blocking I/O in asyncio.to_thread
-        # Defect B: Tolerate missing Qdrant collection
-        try:
-            await asyncio.to_thread(
-                qdrant_service.delete_by_document, settings.qdrant_collection_name, doc_id
-            )
-        except Exception as exc:
-            logging.warning(f"Failed to delete from Qdrant: {exc}")
-
-        try:
-            await asyncio.to_thread(delete_document_summary, doc_id)
-        except Exception as exc:
-            logging.warning(f"Failed to delete document summary: {exc}")
-
+        await run_external_cleanup("qdrant", qdrant_service.delete_by_document, settings.qdrant_collection_name, doc_id)
+        await run_external_cleanup("summary", delete_document_summary, doc_id)
         await release_original(db, storage_service, settings.minio_bucket_originals, minio_key)
-
         for record in images:
-            try:
-                await asyncio.to_thread(
-                    storage_service.delete_file, settings.minio_bucket_artifacts, record["storage_key"]
-                )
-            except Exception as exc:
-                logging.warning(f"Failed to delete artifact: {exc}")
+            await run_external_cleanup(
+                "artifact", storage_service.delete_file, settings.minio_bucket_artifacts, record["storage_key"],
+            )
     return {"deleted": len(docs), "message": f"{len(docs)} documents deleted"}
 
 
@@ -419,45 +405,33 @@ async def delete_document(
     if not (is_owner or is_collection_owner):
         raise HTTPException(status_code=403, detail="Access denied")
 
-    await db.execute(delete(ProcessingJob).where(ProcessingJob.document_id == document_id))
-    # Keep workflow run history but drop the document link (FK would abort
-    # the delete otherwise).
-    await _detach_runs(db, [document_id])
-    log_audit(
-        db, str(current_user.id), "document.delete", "document", str(doc.id),
-        detail={"filename": doc.filename},
-    )
-    # Commit the DB delete FIRST — external cleanup is best-effort and must
-    # never leave a half-deleted zombie row behind.
     minio_key, images = doc.minio_key, list(doc.images or [])
     removed_versions = [(doc.lineage_id, doc.lifecycle_state, doc.collection_id)]
-    await db.delete(doc)
-    await db.commit()
+    # 잠금 대기에 상한을 둔다. 다른 작업이 이 문서 행을 붙잡으면 응답 없이 멈추지 않고 409로 끝난다.
+    async with delete_transaction(db):
+        await db.execute(delete(ProcessingJob).where(ProcessingJob.document_id == document_id))
+        # Keep workflow run history but drop the document link (FK would abort
+        # the delete otherwise).
+        await _detach_runs(db, [document_id])
+        log_audit(
+            db, str(current_user.id), "document.delete", "document", str(doc.id),
+            detail={"filename": doc.filename},
+        )
+        # Commit the DB delete FIRST — external cleanup is best-effort and must
+        # never leave a half-deleted zombie row behind.
+        await db.delete(doc)
+        await db.commit()
     await _after_version_delete(db, removed_versions)
 
-    # Defect E: Wrap blocking I/O in asyncio.to_thread
-    # Defect B: Tolerate missing Qdrant collection
-    try:
-        await asyncio.to_thread(
-            qdrant_service.delete_by_document, settings.qdrant_collection_name, str(document_id)
-        )
-    except Exception as exc:
-        logging.warning(f"Failed to delete from Qdrant: {exc}")
-
-    try:
-        await asyncio.to_thread(delete_document_summary, str(document_id))
-    except Exception as exc:
-        logging.warning(f"Failed to delete document summary: {exc}")
-
+    await run_external_cleanup(
+        "qdrant", qdrant_service.delete_by_document, settings.qdrant_collection_name, str(document_id),
+    )
+    await run_external_cleanup("summary", delete_document_summary, str(document_id))
     await release_original(db, storage_service, settings.minio_bucket_originals, minio_key)
-
     for record in images:
-        try:
-            await asyncio.to_thread(
-                storage_service.delete_file, settings.minio_bucket_artifacts, record["storage_key"]
-            )
-        except Exception as exc:
-            logging.warning(f"Failed to delete artifact: {exc}")
+        await run_external_cleanup(
+            "artifact", storage_service.delete_file, settings.minio_bucket_artifacts, record["storage_key"],
+        )
 
     return {"message": "Document deleted"}
 

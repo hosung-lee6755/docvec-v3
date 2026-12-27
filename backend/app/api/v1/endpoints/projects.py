@@ -21,6 +21,7 @@ from app.db.models.workflow import WorkflowBlockInstance, WorkflowDefinition, Wo
 from app.db.models.workflow_run import WorkflowRun, WorkflowRunStep
 from app.db.session import get_db
 from app.services.audit import log_audit
+from app.services.delete_guard import delete_transaction
 
 router = APIRouter()
 
@@ -255,8 +256,13 @@ async def delete_project(
     if str(project.created_by) != str(current_user.id) and current_user.role != "admin":
         raise HTTPException(status_code=403, detail="Access denied")
 
-    await cascade_delete_project(db, project)
-    await db.commit()
+    async with delete_transaction(db):
+        await cascade_delete_project(db, project)
+        log_audit(
+            db, str(current_user.id), "project.delete", "project", str(project.id),
+            detail={"name": project.name},
+        )
+        await db.commit()
     return {"message": "Project deleted"}
 
 

@@ -35,6 +35,7 @@ from app.services.access_policy import (
     is_relaxing_level,
 )
 from app.services.audit import log_audit
+from app.services.delete_guard import delete_transaction, run_external_cleanup
 from app.services.document_type import DocumentType
 from app.services.search_settings import SearchSettings, resolve_search_settings
 from app.services.workflow_scope import ensure_fits_project, fits_project
@@ -553,12 +554,12 @@ async def cascade_delete_collection(db: AsyncSession, collection: Collection) ->
     await db.execute(delete(ChatConversation).where(ChatConversation.collection_id == collection.id))
 
     for doc in docs:
-        qdrant_service.delete_by_document(settings.qdrant_collection_name, str(doc.id))
+        # 외부 저장소 정리는 시간 상한을 두고, 실패해도 컬렉션 삭제는 계속한다(이벤트 루프를 막지 않도록 스레드로 보낸다)
+        await run_external_cleanup(
+            f"qdrant {doc.id}", qdrant_service.delete_by_document, settings.qdrant_collection_name, str(doc.id),
+        )
         # 문서 삭제와 똑같이 요약 색인도 지운다. 빠뜨리면 컬렉션을 지워도 요약 포인트가 고아로 남는다.
-        try:
-            delete_document_summary(str(doc.id))
-        except Exception:  # noqa: BLE001 - 색인 정리가 실패해도 컬렉션 삭제는 계속한다
-            logging.getLogger(__name__).warning("failed to delete document summary: %s", doc.id, exc_info=True)
+        await run_external_cleanup(f"summary {doc.id}", delete_document_summary, str(doc.id))
         # 같은 원본 키를 다른 컬렉션의 문서가 참조하면 객체를 남긴다(이 컬렉션 문서는 제외).
         await release_original(
             db, storage_service, settings.minio_bucket_originals, doc.minio_key,
@@ -596,8 +597,14 @@ async def delete_collection(
     if str(collection.created_by) != str(current_user.id) and current_user.role != "admin":
         raise HTTPException(status_code=403, detail="Access denied")
 
-    await cascade_delete_collection(db, collection)
-    await db.commit()
+    doc_count = await db.scalar(select(func.count(Document.id)).where(Document.collection_id == collection.id)) or 0
+    async with delete_transaction(db):
+        await cascade_delete_collection(db, collection)
+        log_audit(
+            db, str(current_user.id), "collection.delete", "collection", str(collection.id),
+            detail={"name": collection.name, "document_count": doc_count},
+        )
+        await db.commit()
     return {"message": "Collection deleted"}
 
 
